@@ -1,0 +1,185 @@
+# Plan — Mezclador Inverso
+
+Leyenda: `[ ]` pendiente · `[x]` hecha · **Agente** sugerido: `opus` (sesión principal),
+`implementador` (Sonnet), `ayudante` (Haiku), `revisor` (Sonnet).
+
+Cada tarea tiene un criterio de **Hecho**. Una tarea no está hecha hasta que lo cumple.
+
+Fases 0–7: app de **uso personal** en Windows (NVIDIA) y Mac Intel.
+Fase 8: distribución pública para todas las plataformas.
+
+---
+
+## Fase 0 — Esqueleto
+
+- [ ] **0.1** Estructura de carpetas según `CLAUDE.md`, `.gitignore`
+  (venv, node_modules, biblioteca, modelos, builds). — *ayudante*
+- [ ] **0.2** `backend/pyproject.toml` (Python 3.11, demucs 4.0.1, fastapi, uvicorn,
+  python-multipart, soundfile, imageio-ffmpeg, librosa, platformdirs, pytest), **sin fijar torch
+  en él**: torch se instala desde `backend/locks/` (tarea 1.1). — *ayudante*
+- [ ] **0.3** `frontend/` con Vite + React + TS, ESLint, Vitest, i18n (es). — *ayudante*
+  **Hecho:** `npm run build` y `npm test` pasan.
+- [ ] **0.4** CI mínima en GitHub Actions: tests de backend (CPU, con torch simulado o lock
+  CPU) y frontend en Linux. — *ayudante*
+- [ ] **0.5** README: qué es y cómo instalar/arrancar (esqueleto). — *ayudante*
+
+## Fase 1 — Dependencias y motor de separación
+
+> Lección aprendida de apps similares: las versiones para Mac Intel compiladas desde Apple
+> Silicon fallan. Aquí cada plataforma se instala y valida en su propio hardware.
+
+- [ ] **1.1** Archivos de bloqueo en `backend/locks/` — *implementador*
+  - `macos-x86_64.txt`: torch/torchaudio 2.2.2, numpy<2.
+  - `windows-x86_64-cuda.txt`: última torch estable verificada, rueda CUDA reciente.
+  - `windows-x86_64-cpu.txt`, `linux-x86_64-cpu.txt` (desarrollo y CI).
+  **Hecho:** Demucs 4.0.1 importa y separa 2 s de audio con el lock de Linux en CI.
+- [ ] **1.2** Scripts de instalación — *implementador*
+  `scripts/install.sh` (macOS/Linux) y `scripts/install.ps1` (Windows): detectan SO y
+  arquitectura, detectan NVIDIA (`nvidia-smi`) para elegir CUDA o CPU, crean `.venv`, instalan
+  y terminan con `python -m backend.doctor`. Idempotentes. En Mac, si falta Python 3.11,
+  indicar cómo instalarlo (`brew install python@3.11`).
+- [ ] **1.3** `backend/doctor.py` (diagnóstico) — *implementador*
+  SO y arquitectura, Python, torch, numpy, CUDA/MPS, GPU detectada, dispositivo elegido,
+  ffmpeg, modelo descargado o no, carpeta de biblioteca, memoria, e inferencia de prueba de 2 s.
+- [ ] **1.4** `backend/separation/device.py` — *implementador*
+  Regla de `CLAUDE.md`. Tests con `torch` simulado: Mac Intel → cpu, Mac arm64 → mps,
+  NVIDIA → cuda, sin GPU → cpu, forzado por variable.
+- [ ] **1.5** `backend/separation/` motor — *implementador*
+  - Lee audio con ffmpeg de `imageio-ffmpeg` → WAV temporal → `soundfile`.
+  - API de Python de Demucs (`get_model`, `apply_model`), no subprocess.
+  - Separación por segmentos para limitar memoria.
+  - Progreso por callback (cargando modelo, separando %, guardando) + "latido" periódico
+    para que la interfaz no parezca colgada.
+  - Si falla en GPU → reintenta en CPU.
+  - Guarda FLAC por pista y `meta.json` (incluye dispositivo usado y tiempo). Cancelable.
+  **Hecho:** test con audio sintético corto y prueba manual con una canción real.
+- [ ] **1.6** Gestión del modelo — *implementador*
+  Descarga en el primer uso con progreso y reintentos a la carpeta `modelos/`.
+  Error claro si no hay modelo y no hay red.
+- [ ] **1.7** CLI: `python -m backend.separation <archivo>` — *implementador*
+- [ ] **1.8** **Validación en hardware real** — *usuario + opus*
+  Instalación, `doctor` y CLI con una canción en el **Mac Intel** y en el **Windows con NVIDIA**.
+  Corregir cualquier fallo antes de la fase 2.
+- [ ] **1.9** Revisión de fase — *revisor*
+
+## Fase 2 — API y biblioteca
+
+- [ ] **2.1** `backend/library/`: crear, listar, leer, renombrar, favorita, borrar;
+  carpeta configurable; `meta.json` con versión de esquema. — *implementador*
+- [ ] **2.2** `backend/api/` — *implementador*
+  - `POST /api/songs` (subida) → crea canción y encola trabajo.
+  - `GET /api/jobs/{id}` estado y progreso; `DELETE /api/jobs/{id}` cancela.
+  - Cola de **un trabajo a la vez** fuera del hilo de la API.
+  - `GET /api/songs`, `GET/PATCH/DELETE /api/songs/{id}`.
+  - `GET /api/songs/{id}/stems/{nombre}` con soporte de rangos HTTP.
+  - `GET /api/songs/{id}/peaks` (picos precalculados para dibujar la forma de onda).
+  - `GET /api/system` (versión, dispositivo, modelo listo).
+  - El backend sirve también el frontend compilado (una sola dirección para abrir).
+- [ ] **2.3** `backend/analysis/`: BPM y primer pulso con librosa tras separar
+  (sobre la batería si existe), guardado en `meta.json`. — *implementador*
+- [ ] **2.4** Configuración: puerto, carpeta de biblioteca, y "permitir acceso desde la red
+  local" (desactivado por defecto). — *implementador*
+- [ ] **2.5** Tests de API con `TestClient` y separación simulada. — *ayudante*
+- [ ] **2.6** Revisión de fase — *revisor*
+
+## Fase 3 — Reproductor multipista
+
+- [ ] **3.1** **Motor de audio** `frontend/src/audio/` — *opus (sin subagente)*
+  - Un `AudioContext`; cada pista a `AudioBuffer`; cadena `source → gain (volumen) → gain (mute/solo) → master`.
+  - Todas las fuentes arrancan con el mismo `when` → sincronía exacta.
+  - play / pausa / saltar / posición derivada del reloj.
+  - Mute, solo (varios) y volumen sin clics (rampas cortas).
+  - Memoria razonable con canciones largas (6 pistas decodificadas).
+  - API independiente de React y tests de la lógica de tiempos.
+- [ ] **3.2** UI de biblioteca: lista, arrastrar archivo, progreso en vivo, renombrar,
+  favorita, borrar. — *implementador*
+- [ ] **3.3** UI del mezclador: fila por pista (nombre, color, mute, solo, volumen), forma de
+  onda, cursor, clic para saltar. Diseño adaptable (también usable desde tablet). — *implementador*
+- [ ] **3.4** Revisión de fase — *revisor*, foco en sincronía y memoria.
+
+## Fase 4 — Herramientas de práctica
+
+- [ ] **4.1** **Velocidad y tono** — *opus*
+  Signalsmith Stretch en un AudioWorklet sobre la mezcla: velocidad 50–120 % sin cambiar el
+  tono, tono ±6 semitonos. Posición de reproducción exacta.
+- [ ] **4.2** Bucle A-B: arrastrar sobre la forma de onda, ajustar bordes, salto programado en el
+  reloj. — *opus diseña, implementador la UI*
+- [ ] **4.3** Metrónomo sincronizado con BPM y primer pulso, ajustable (tap tempo), escala con
+  la velocidad; conteo de entrada opcional. — *implementador*
+- [ ] **4.4** Atajos de teclado: espacio, ←/→, L (bucle), M (metrónomo), 1–6 mute, +/- velocidad. — *ayudante*
+- [ ] **4.5** Guardar por canción el último estado del mezclador en `meta.json`. — *implementador*
+- [ ] **4.6** Revisión de fase — *revisor*
+
+## Fase 5 — Exportar
+
+- [ ] **5.1** Exportar la mezcla actual (sin pistas silenciadas, con volúmenes; opcionalmente
+  con velocidad/tono) a WAV/MP3. — *implementador*
+- [ ] **5.2** Paquete para DAW: ZIP con todas las pistas WAV alineadas + `info.txt` con BPM. — *ayudante*
+
+## Fase 6 — Guitarras por posición estéreo (experimental)
+
+- [ ] **6.1** `backend/stereo/`: STFT de `guitar.flac`, índice de panorama por bin,
+  máscaras suaves → `guitar_L`, `guitar_C`, `guitar_R`. — *implementador*
+- [ ] **6.2** Puntuación de "candidata" (cuánta guitarra va abierta a los lados), mostrada en la UI. — *implementador*
+- [ ] **6.3** Botón "Separar guitarras por lado (experimental)"; las pistas nuevas sustituyen a `guitar`. — *implementador*
+- [ ] **6.4** Revisión — *revisor*
+
+## Fase 7 — Comodidad para uso personal
+
+- [ ] **7.1** `scripts/start.sh` / `scripts/start.ps1`: arrancan el backend y abren el
+  navegador en la app; acceso directo de escritorio en Windows y Mac. — *ayudante*
+- [ ] **7.2** Usar el PC Windows (GPU) como servidor y practicar desde el Mac, móvil o tablet
+  por la red local: instrucciones y comprobación. — *implementador*
+
+## Fase 8 — Distribución pública (última fase)
+
+- [ ] **8.1** Ampliar plataformas: macOS Apple Silicon, Linux y Windows sin GPU; locks
+  adicionales y CI con tests en las cuatro. — *implementador*
+- [ ] **8.2** i18n: añadir inglés. — *ayudante*
+- [ ] **8.3** Backend congelado con PyInstaller, **compilado de forma nativa en cada plataforma**
+  (nada de compilación cruzada ni emulación). — *implementador*
+- [ ] **8.4** App de escritorio con Tauri: arranca el backend como proceso hijo en un puerto
+  libre, espera a que responda, lo cierra al salir; pantalla de carga. Probar en WebView2,
+  WKWebView y WebKitGTK. — *implementador*
+- [ ] **8.5** Estrategia de tamaño y GPU — *opus decide, con el usuario*
+  Propuesta: instalador base con PyTorch CPU + "paquete de aceleración NVIDIA" descargable
+  desde la app si detecta una GPU NVIDIA; modelo descargado en el primer arranque.
+- [ ] **8.6** GitHub Actions que genera en cada versión: Windows x64, `.dmg` arm64, `.dmg` x64
+  (runner Intel nativo o el Mac Intel del usuario), `.AppImage`/`.deb`. — *implementador*
+- [ ] **8.7** Firma de código: Apple Developer ID + notarización; certificado de Windows.
+  Presentar costes y opciones al usuario antes de nada. — *opus + usuario*
+- [ ] **8.8** Actualizaciones automáticas (actualizador de Tauri). — *implementador*
+- [ ] **8.9** Licencias de terceros (Demucs y pesos, PyTorch, ffmpeg, Signalsmith Stretch…),
+  licencia propia y pantalla "Acerca de". — *opus*
+- [ ] **8.10** Página de descarga con requisitos mínimos. — *ayudante*
+- [ ] **8.11** Validación final en las cuatro plataformas — *usuario + CI*
+
+## Fase 9 — Opcional
+
+- [ ] **9.1** Detección de acordes.
+- [ ] **9.2** Modelos alternativos (RoFormer vía `audio-separator`) seleccionables.
+- [ ] **9.3** Importar desde URL (uso personal; para la versión pública tiene riesgos legales).
+
+---
+
+## Decisiones
+
+- Uso personal primero (Windows NVIDIA + Mac Intel); distribución pública al final.
+  El código se mantiene portable para no rehacerlo.
+- Modelo `htdemucs_6s`: con el modelo de 4 pistas la guitarra queda dentro de "other".
+- FLAC en lugar de MP3 para evitar pérdida y desalineación entre pistas.
+- Un solo reloj de Web Audio en lugar de un reproductor por pista.
+- Dos líneas de PyTorch: 2.2.2 para macOS Intel; versión reciente para el resto.
+  El código se limita a lo que soporta 2.2.
+- GPU solo si existe; CPU siempre válida y como respaldo ante errores.
+- Hasta la fase 8, la app se usa en el navegador servida por el backend local.
+
+## Prompts para cada fase (sesión principal)
+
+- **Fase 0:** "Lee CLAUDE.md y docs/PLAN.md. Lanza el subagente `ayudante` con las tareas 0.1–0.5, una tras otra. Revisa el resultado, marca las tareas y haz commit."
+- **Fase 1:** "Haz la fase 1. Lanza `implementador` para 1.1–1.7 de una en una, revisando cada resultado antes de la siguiente. Al final dame los comandos exactos para la validación 1.8 en mi Mac Intel y en mi Windows, y lanza `revisor`."
+- **Fase 2:** "Haz la fase 2 con `implementador` (2.1–2.4) y `ayudante` (2.5). Termina con `revisor`."
+- **Fase 3:** "Implementa tú la tarea 3.1 (motor de audio), sin subagente. Después lanza `implementador` para 3.2 y 3.3, y `revisor` al final."
+- **Fase 4:** "Implementa tú 4.1 y la lógica de 4.2. Lanza `implementador` para la UI de 4.2, 4.3 y 4.5, y `ayudante` para 4.4. Termina con `revisor`."
+- **Fase 8:** "Empieza por 8.5, 8.7 y 8.9: preséntame las opciones y costes antes de implementar nada. Después lanza `implementador` para el resto."
+- **Resto:** "Haz la fase N siguiendo los agentes indicados en cada tarea del PLAN."
