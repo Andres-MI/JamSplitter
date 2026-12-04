@@ -29,10 +29,17 @@ def main(argv: list[str] | None = None) -> int:
         prog="python -m backend.separation",
         description="Separa una canción en pistas (bajo, guitarra, batería, voz, piano, resto).",
     )
-    parser.add_argument("archivo", help="Archivo de audio o vídeo a separar")
+    parser.add_argument("archivo", nargs="?", help="Archivo de audio o vídeo a separar")
+    parser.add_argument(
+        "--download-model",
+        action="store_true",
+        help="Solo descarga el modelo (si falta) y termina",
+    )
     parser.add_argument("--device", choices=["cpu", "cuda", "mps"], help="Forzar dispositivo")
     parser.add_argument("--data-dir", help="Carpeta de datos (por defecto, la del usuario)")
     args = parser.parse_args(argv)
+    if not args.archivo and not args.download_model:
+        parser.error("indica un archivo a separar o usa --download-model")
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
     if args.data_dir:
@@ -65,6 +72,10 @@ def main(argv: list[str] | None = None) -> int:
 
             model.ensure_model(on_download)
             print()
+
+        if args.download_model:
+            print(f"Modelo listo: {model.checkpoint_path()}")
+            return 0
 
         def on_progress(stage: str, fraction: float, message: str) -> None:
             _line(f"{_STAGE_ES.get(stage, stage)}: {fraction * 100:5.1f} %  {message}")

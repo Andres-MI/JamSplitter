@@ -19,26 +19,21 @@ Desde la raíz del repositorio.
 
 ### Backend
 
-Con [uv](https://docs.astral.sh/uv/):
+Instalación automática (crea `.venv`, instala las dependencias fijadas de `backend/locks/`
+y ejecuta el diagnóstico):
 
 ```bash
-uv venv --python 3.11 .venv
-uv pip install --python .venv torch==2.2.2 torchaudio==2.2.2 "numpy<2" --index-url https://download.pytorch.org/whl/cpu
-uv pip install --python .venv -e ".[dev]"
+scripts/install.sh      # macOS Intel y Linux
 ```
 
-Con pip normal:
-
-```bash
-python3.11 -m venv .venv
-.venv/bin/pip install torch==2.2.2 torchaudio==2.2.2 "numpy<2" --index-url https://download.pytorch.org/whl/cpu
-.venv/bin/pip install -e ".[dev]"
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1   # Windows (usa CUDA si hay NVIDIA)
 ```
 
-En Windows, los ejecutables están en `.venv\Scripts\` en lugar de `.venv/bin/`.
-
-Las versiones de PyTorch de este paso son provisionales; la tarea 1.1 las sustituirá por
-archivos de bloqueo por plataforma en `backend/locks/`.
+Para desarrollo, añade además pytest/ruff: `.venv/bin/pip install pytest httpx ruff`
+(en Windows, `.venv\Scripts\`). Diagnóstico en cualquier momento: `python -m backend.doctor`.
+Descargar el modelo sin separar nada: `python -m backend.separation --download-model`.
+Detalles de los locks y cómo regenerarlos: [backend/locks/README.md](backend/locks/README.md).
 
 ### Frontend
 

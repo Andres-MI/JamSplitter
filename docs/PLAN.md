@@ -29,17 +29,17 @@ Fase 8: distribución pública para todas las plataformas.
 > Lección aprendida de apps similares: las versiones para Mac Intel compiladas desde Apple
 > Silicon fallan. Aquí cada plataforma se instala y valida en su propio hardware.
 
-- [ ] **1.1** Archivos de bloqueo en `backend/locks/` — *implementador*
+- [x] **1.1** Archivos de bloqueo en `backend/locks/` — *implementador*
   - `macos-x86_64.txt`: torch/torchaudio 2.2.2, numpy<2.
   - `windows-x86_64-cuda.txt`: última torch estable verificada, rueda CUDA reciente.
   - `windows-x86_64-cpu.txt`, `linux-x86_64-cpu.txt` (desarrollo y CI).
   **Hecho:** Demucs 4.0.1 importa y separa 2 s de audio con el lock de Linux en CI.
-- [ ] **1.2** Scripts de instalación — *implementador*
+- [x] **1.2** Scripts de instalación — *implementador*
   `scripts/install.sh` (macOS/Linux) y `scripts/install.ps1` (Windows): detectan SO y
   arquitectura, detectan NVIDIA (`nvidia-smi`) para elegir CUDA o CPU, crean `.venv`, instalan
   y terminan con `python -m backend.doctor`. Idempotentes. En Mac, si falta Python 3.11,
   indicar cómo instalarlo (`brew install python@3.11`).
-- [ ] **1.3** `backend/doctor.py` (diagnóstico) — *implementador*
+- [x] **1.3** `backend/doctor.py` (diagnóstico) — *implementador*
   SO y arquitectura, Python, torch, numpy, CUDA/MPS, GPU detectada, dispositivo elegido,
   ffmpeg, modelo descargado o no, carpeta de biblioteca, memoria, e inferencia de prueba de 2 s.
 - [x] **1.4** `backend/separation/device.py` — *implementador*
@@ -201,6 +201,21 @@ Fase 8: distribución pública para todas las plataformas.
   avanza por segmento y comprueba la cancelación (no se reimplementa el bucle de solapes de Demucs).
   Más un latido cada 2 s que re-emite el último progreso.
 - Pistas en FLAC `PCM_24`; si una pista supera [-1, 1] se recorta y se anota en `clipped_stems` de `meta.json`.
+- PyTorch reciente elegido: **2.11.0** (torch y torchaudio) con numpy 1.26.4. Es la última versión que
+  tiene a la vez torch y torchaudio con ruedas win_amd64/cp311 y Linux CPU (torchaudio ya no publica
+  2.12+; torch llega a 2.15 sin torchaudio, y Demucs 4.0.1 importa torchaudio). Índice CUDA: **cu128**
+  (driver NVIDIA ≥ 570, soporta la serie RTX 50; se prefiere a cu130, que exige driver ≥ 580,
+  por compatibilidad. Para cambiarlo: `CUDA_TAG=cu130 scripts/update-locks.sh` y el índice de `install.ps1`). numpy<2 en todos los
+  locks (librosa/numba/Demucs funcionan con 1.26; sin motivo para numpy 2).
+- Locks: `uv pip compile pyproject.toml` + restricciones en `backend/locks/constraints/`
+  (`scripts/update-locks.sh` regenera los cuatro). Las líneas con torch reciente se instalan con
+  `--index-url https://download.pytorch.org/whl/<cpu|cu128> --extra-index-url https://pypi.org/simple`.
+  Verificado en Linux: lock reciente (torch 2.11.0+cpu) y lock de Mac (2.2.2+cpu) con la batería
+  completa incluido el test lento. CI prueba las dos líneas en Linux CPU.
+- `scripts/install.sh|ps1`: `JAMSPLITTER_VENV` cambia la ruta del venv. Linux siempre usa CPU de momento.
+  `python -m backend.separation --download-model` descarga solo el modelo.
+- `python -m backend.doctor [--no-test]`: sin datos personales (rutas con `~`), exit 1 si torch/demucs
+  no importan o falta ffmpeg; la prueba de 2 s solo si el modelo está descargado.
 - Si la separación falla, se conserva la carpeta con `status: "error"` y `error`; si se cancela, se borra.
 
 ## Prompts para cada fase (sesión principal)
