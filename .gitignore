@@ -1,1 +1,14 @@
 CLAUDE.local.md
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+node_modules/
+frontend/dist/
+biblioteca/
+modelos/
+build/
+dist/
+.DS_Store

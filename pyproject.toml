@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jamsplitter"
+version = "0.1.0"
+description = "Separa canciones en pistas para practicar un instrumento tocando por encima."
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "demucs==4.0.1",
+    "fastapi",
+    "uvicorn[standard]",
+    "python-multipart",
+    "soundfile",
+    "imageio-ffmpeg",
+    "librosa",
+    "platformdirs",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "httpx",
+    "ruff",
+]
+
+[tool.setuptools.packages.find]
+include = ["backend*"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

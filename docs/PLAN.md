@@ -12,16 +12,17 @@ Fase 8: distribución pública para todas las plataformas.
 
 ## Fase 0 — Esqueleto
 
-- [ ] **0.1** Estructura de carpetas según `CLAUDE.md`, `.gitignore`
+- [x] **0.1** Estructura de carpetas según `CLAUDE.md`, `.gitignore`
   (venv, node_modules, biblioteca, modelos, builds). — *ayudante*
-- [ ] **0.2** `backend/pyproject.toml` (Python 3.11, demucs 4.0.1, fastapi, uvicorn,
+- [x] **0.2** `pyproject.toml` en la raíz del repo (Python 3.11, demucs 4.0.1, fastapi, uvicorn,
   python-multipart, soundfile, imageio-ffmpeg, librosa, platformdirs, pytest), **sin fijar torch
   en él**: torch se instala desde `backend/locks/` (tarea 1.1). — *ayudante*
-- [ ] **0.3** `frontend/` con Vite + React + TS, ESLint, Vitest, i18n (es). — *ayudante*
+  *La instalación con torch CPU se verifica en CI (el entorno de la sesión en la nube no puede acceder a download.pytorch.org).*
+- [x] **0.3** `frontend/` con Vite + React + TS, oxlint, Vitest, i18n (es). — *ayudante*
   **Hecho:** `npm run build` y `npm test` pasan.
-- [ ] **0.4** CI mínima en GitHub Actions: tests de backend (CPU, con torch simulado o lock
+- [x] **0.4** CI mínima en GitHub Actions: tests de backend (CPU, con torch simulado o lock
   CPU) y frontend en Linux. — *ayudante*
-- [ ] **0.5** README: qué es y cómo instalar/arrancar (esqueleto). — *ayudante*
+- [x] **0.5** README: qué es y cómo instalar/arrancar (esqueleto). — *ayudante*
 
 ## Fase 1 — Dependencias y motor de separación
 
@@ -186,6 +187,10 @@ Fase 8: distribución pública para todas las plataformas.
   El código se limita a lo que soporta 2.2.
 - GPU solo si existe; CPU siempre válida y como respaldo ante errores.
 - Hasta la fase 8, la app se usa en el navegador servida por el backend local.
+- pyproject.toml en la raíz del repo (paquete `backend`), para ejecutar `python -m backend.*` desde la raíz.
+- i18n con i18next + react-i18next.
+- Linter del frontend: oxlint (el que trae la plantilla actual de Vite) en lugar de ESLint.
+- Node.js 22.12 o superior (lo exigen Vite 8 y Vitest).
 
 ## Prompts para cada fase (sesión principal)
 

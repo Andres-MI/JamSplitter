@@ -40,7 +40,7 @@ conectándose a un ordenador que ejecute la app.
     usar ffmpeg + `soundfile`.
 - **Pistas en FLAC** (sin pérdida). Nunca MP3 para las pistas: desalinea por el padding del encoder.
 - ffmpeg vía `imageio-ffmpeg` (incluye binario). No depender de `ffprobe` ni de ffmpeg del sistema.
-- Backend: **FastAPI** + uvicorn. Frontend: **Vite + TypeScript + React**.
+- Backend: **FastAPI** + uvicorn. Frontend: **Vite + TypeScript + React** (Node.js ≥ 22.12, linter oxlint).
 - Interfaz traducible (i18n) desde el principio, con **español** como idioma inicial.
   Código e identificadores en inglés.
 
