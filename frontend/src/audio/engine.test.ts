@@ -68,7 +68,9 @@ class FakeContext {
   async decodeAudioData(data: ArrayBuffer) {
     return { duration: new DataView(data).getFloat64(0) }
   }
+  resumeGate: Promise<void> | null = null
   async resume() {
+    if (this.resumeGate) await this.resumeGate
     this.state = 'running'
   }
   async close() {
@@ -226,6 +228,79 @@ describe('AudioEngine', () => {
     expect(ended).toHaveBeenCalledOnce()
     expect(engine.state).toBe('paused')
     expect(active(context)).toHaveLength(0)
+  })
+
+  it('a second play while the context resumes does not start a second session', async () => {
+    const { engine, context } = await loadedEngine()
+    let open!: () => void
+    context.state = 'suspended'
+    context.resumeGate = new Promise((r) => (open = r))
+    const first = engine.play()
+    const second = engine.toggle() // e.g. double click or space bar
+    open()
+    await Promise.all([first, second])
+    expect(context.sources).toHaveLength(3)
+    expect(engine.state).toBe('playing')
+  })
+
+  it('pausing or disposing while the context resumes cancels the start', async () => {
+    const { engine, context } = await loadedEngine()
+    let open!: () => void
+    context.state = 'suspended'
+    context.resumeGate = new Promise((r) => (open = r))
+    const pending = engine.play()
+    engine.pause()
+    open()
+    await pending
+    expect(context.sources).toHaveLength(0)
+    expect(engine.state).not.toBe('playing')
+
+    context.state = 'suspended'
+    context.resumeGate = new Promise((r) => (open = r))
+    const again = engine.play()
+    const disposed = engine.dispose()
+    open()
+    await expect(again).resolves.toBeUndefined()
+    await disposed
+    expect(context.sources).toHaveLength(0)
+  })
+
+  it('crossfades on seek: old voices fade out on their own nodes while new ones fade in', async () => {
+    const { engine, context } = await loadedEngine()
+    await engine.play()
+    const oldSources = [...context.sources]
+    context.currentTime = 3
+    engine.seek(20)
+    // Each source feeds its own fade node, so the new session's ramp cannot cancel the old one's.
+    const oldFades = oldSources.map((s) => s.connections[0] as FakeGain)
+    const newFades = active(context).map((s) => s.connections[0] as FakeGain)
+    expect(new Set([...oldFades, ...newFades]).size).toBe(6)
+    for (const fade of oldFades) expect(fade.gain.events.at(-1)).toEqual(['ramp', 0, expect.any(Number)])
+    for (const fade of newFades) {
+      expect(fade.gain.events[0][0]).toBe('set')
+      expect(fade.gain.events[0][1]).toBe(0)
+      expect(fade.gain.events.at(-1)).toEqual(['ramp', 1, expect.any(Number)])
+    }
+  })
+
+  it('fetches at most two tracks at a time', async () => {
+    let inFlight = 0
+    let maxInFlight = 0
+    const slowFetch = (async () => {
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      await Promise.resolve()
+      await Promise.resolve()
+      inFlight -= 1
+      const buf = new ArrayBuffer(8)
+      new DataView(buf).setFloat64(0, 10)
+      return new Response(buf)
+    }) as unknown as typeof fetch
+    const context = new FakeContext()
+    const engine = new AudioEngine({ createContext: () => context as unknown as AudioContext, fetch: slowFetch })
+    await engine.load(['a', 'b', 'c', 'd', 'e', 'f'].map((name) => ({ name, url: `/${name}` })))
+    expect(engine.trackNames).toEqual(['a', 'b', 'c', 'd', 'e', 'f'])
+    expect(maxInFlight).toBe(2)
   })
 
   it('a newer load cancels an older one', async () => {
