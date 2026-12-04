@@ -49,6 +49,33 @@ jobs:
       - name: Tests (pytest)
         run: pytest
 
+  locks:
+    name: Locks - solo ruedas binarias por plataforma
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      # Cada lock debe resolverse con solo ruedas binarias para su plataforma destino
+      # (detecta pines sin rueda en macOS Intel o Windows). Es un dry-run: no instala nada.
+      - name: Comprobar los cuatro locks
+        run: |
+          set -euo pipefail
+          PYPI=https://pypi.org/simple
+          T=https://download.pytorch.org/whl
+          check() {
+            uv pip install --dry-run --only-binary :all: --python-version 3.11 \
+              --python-platform "$1" -r "$2" "${@:3}"
+          }
+          check x86_64-apple-darwin backend/locks/macos-x86_64.txt
+          check x86_64-manylinux_2_28 backend/locks/linux-x86_64-cpu.txt \
+            --index-url $T/cpu --extra-index-url $PYPI --index-strategy unsafe-best-match
+          check x86_64-pc-windows-msvc backend/locks/windows-x86_64-cpu.txt \
+            --index-url $T/cpu --extra-index-url $PYPI --index-strategy unsafe-best-match
+          check x86_64-pc-windows-msvc backend/locks/windows-x86_64-cuda.txt \
+            --index-url $T/cu128 --extra-index-url $PYPI --index-strategy unsafe-best-match
+
   frontend:
     name: Frontend (Node 22)
     runs-on: ubuntu-latest

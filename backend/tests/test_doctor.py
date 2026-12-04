@@ -125,3 +125,69 @@ def test_main_no_test_exit_code(monkeypatch, capsys):
     monkeypatch.setattr(doctor, "run_checks", lambda run_test: [fake])
     assert doctor.main(["--no-test"]) == 1
     assert "Diagnóstico de JamSplitter" in capsys.readouterr().out
+
+
+def test_total_ram_darwin_uses_sysctl(monkeypatch):
+    monkeypatch.setattr(doctor.os, "name", "posix")
+    monkeypatch.setattr(doctor.sys, "platform", "darwin")
+    monkeypatch.setattr(doctor.os, "sysconf", lambda name: (_ for _ in ()).throw(ValueError()))
+
+    class Done:
+        stdout = "17179869184\n"
+
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        return Done()
+
+    monkeypatch.setattr(doctor.subprocess, "run", fake_run)
+    assert doctor.total_ram_bytes() == 17179869184
+    assert seen["cmd"] == ["sysctl", "-n", "hw.memsize"]
+
+
+def test_total_ram_darwin_tolerates_failure(monkeypatch):
+    monkeypatch.setattr(doctor.os, "name", "posix")
+    monkeypatch.setattr(doctor.sys, "platform", "darwin")
+
+    def boom(*a, **k):
+        raise FileNotFoundError("sysctl")
+
+    monkeypatch.setattr(doctor.subprocess, "run", boom)
+    assert doctor.total_ram_bytes() is None
+
+
+def test_anonymize_windows_case_insensitive_and_short_name(monkeypatch):
+    monkeypatch.setattr(doctor, "_short_path_83", lambda p: "C:\\Users\\ANAGAR~1")
+    out = doctor.anonymize(
+        "c:\\users\\anagarcia\\x y C:\\Users\\ANAGAR~1\\z", home="C:\\Users\\AnaGarcia",
+        username="", windows=True,
+    )  # fmt: skip
+    assert out == "~\\x y ~\\z"
+
+
+def test_anonymize_username(monkeypatch):
+    assert doctor.anonymize("hola ana-pc", home="/h/q", username="ana-pc") == "hola <usuario>"
+    assert doctor.anonymize("ab y ab", home="/h/q", username="ab") == "ab y ab"  # muy corto
+    assert doctor.anonymize("Ana-PC", home="/h/q", username="ana-pc", windows=True) == "<usuario>"
+    assert doctor.anonymize("Ana-PC", home="/h/q", username="ana-pc", windows=False) == "Ana-PC"
+
+
+def test_main_reconfigures_streams(monkeypatch, capsys):
+    calls = []
+
+    class Stream:
+        def reconfigure(self, **kw):
+            calls.append(kw)
+
+        def write(self, s):
+            return len(s)
+
+        def flush(self):
+            pass
+
+    monkeypatch.setattr(doctor, "run_checks", lambda run_test=True: [])
+    monkeypatch.setattr(doctor.sys, "stdout", Stream())
+    monkeypatch.setattr(doctor.sys, "stderr", Stream())
+    doctor.main(["--no-test"])
+    assert calls == [{"errors": "replace"}] * 2

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
 import os
 import signal
@@ -19,12 +20,56 @@ _STAGE_ES = {
 }
 
 
-def _line(text: str) -> None:
-    sys.stdout.write("\r\x1b[K" + text)
-    sys.stdout.flush()
+def _reconfigure_streams() -> None:
+    """Evita UnicodeEncodeError con stdout/stderr redirigidos (p. ej. cp1252 en Windows)."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            with contextlib.suppress(Exception):
+                reconfigure(errors="replace")
+
+
+class _Progress:
+    """Línea de progreso sin secuencias ANSI (la consola clásica de Windows no las admite).
+
+    En una TTY reescribe la misma línea con ``\r`` y la rellena con espacios hasta el largo
+    de la anterior. Si no es una TTY, imprime líneas normales solo al cambiar la etapa o
+    cada 10 %.
+    """
+
+    def __init__(self) -> None:
+        self._prev_len = 0
+        self._last_key: tuple[str, int] | None = None
+
+    def update(self, text: str, key: tuple[str, int] | None = None) -> None:
+        out = sys.stdout
+        if out.isatty():
+            out.write("\r" + text.ljust(self._prev_len))
+            self._prev_len = len(text)
+        else:
+            if key is not None and key == self._last_key:
+                return
+            self._last_key = key
+            out.write(text + "\n")
+        out.flush()
+
+    def end(self) -> None:
+        """Termina la línea en curso (solo hace falta en una TTY)."""
+        if sys.stdout.isatty() and self._prev_len:
+            sys.stdout.write("\n")
+            sys.stdout.flush()
+        self._prev_len = 0
+
+
+_progress = _Progress()
+
+
+def _line(text: str, key: tuple[str, int] | None = None) -> None:
+    _progress.update(text, key)
 
 
 def main(argv: list[str] | None = None) -> int:
+    _reconfigure_streams()
     parser = argparse.ArgumentParser(
         prog="python -m backend.separation",
         description="Separa una canción en pistas (bajo, guitarra, batería, voz, piano, resto).",
@@ -55,48 +100,55 @@ def main(argv: list[str] | None = None) -> int:
         if cancel.is_set():
             raise KeyboardInterrupt
         cancel.set()
-        _line("Cancelando… (pulsa Ctrl+C otra vez para forzar)")
+        _line("Cancelando... (pulsa Ctrl+C otra vez para forzar)", ("cancel", 0))
 
     signal.signal(signal.SIGINT, on_sigint)
 
     try:
         if not model.is_model_ready():
-            print("Primera vez: descargando el modelo de separación (≈ 55 MB).")
+            print("Primera vez: descargando el modelo de separación (~55 MB).")
 
             def on_download(done: int, total: int) -> None:
                 if cancel.is_set():
                     raise KeyboardInterrupt
                 mb = done / 1e6
                 _line(f"Descargando modelo: {mb:.1f}/{total / 1e6:.1f} MB" if total
-                      else f"Descargando modelo: {mb:.1f} MB")  # fmt: skip
+                      else f"Descargando modelo: {mb:.1f} MB",
+                      ("download", int(done / total * 10) if total else int(mb // 10)))  # fmt: skip
 
             model.ensure_model(on_download)
-            print()
+            _progress.end()
 
         if args.download_model:
             print(f"Modelo listo: {model.checkpoint_path()}")
             return 0
 
         def on_progress(stage: str, fraction: float, message: str) -> None:
-            _line(f"{_STAGE_ES.get(stage, stage)}: {fraction * 100:5.1f} %  {message}")
+            _line(f"{_STAGE_ES.get(stage, stage)}: {fraction * 100:5.1f} %  {message}",
+                  (stage, int(fraction * 10)))  # fmt: skip
 
         result = separate(args.archivo, device=args.device, on_progress=on_progress,
                           cancel_event=cancel)  # fmt: skip
     except (SeparationCancelled, KeyboardInterrupt):
-        print("\nCancelado.")
+        _progress.end()
+        print("Cancelado.")
         return 130
     except model.ModelNotAvailableError as exc:
-        print(f"\nError: {exc}", file=sys.stderr)
+        _progress.end()
+        print(f"Error: {exc}", file=sys.stderr)
         return 2
     except (FileNotFoundError, AudioReadError) as exc:
-        print(f"\nError: {exc}", file=sys.stderr)
+        _progress.end()
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:  # noqa: BLE001
-        print(f"\nError inesperado al separar: {exc}", file=sys.stderr)
+        _progress.end()
+        print(f"Error inesperado al separar: {exc}", file=sys.stderr)
         return 1
 
+    _progress.end()
     meta = result.meta
-    print(f"\nCanción separada: {meta['title']}")
+    print(f"Canción separada: {meta['title']}")
     print(f"  Carpeta:     {result.path}")
     print(f"  Pistas:      {', '.join(meta['stems'])}")
     print(f"  Duración:    {meta['duration_seconds']:.1f} s")

@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -220,3 +221,73 @@ def test_torch_tensor_shape_passed(audio, tmp_path, monkeypatch):
     assert seen["overlap"] == 0.25 and seen["shifts"] == 1 and seen["progress"] is True
     assert abs(seen["mean"]) < 1e-3 and seen["std"] == pytest.approx(1.0, abs=0.05)
     assert isinstance(torch.zeros(1), torch.Tensor) and SimpleNamespace
+
+
+def test_cancel_during_read_audio_terminates_ffmpeg(tmp_path, monkeypatch):
+    audio_file = make_audio(tmp_path / "a.wav")
+    cancel = threading.Event()
+    procs = []
+    real_popen = subprocess.Popen
+
+    class Slow:
+        def __init__(self, cmd, **kw):
+            assert kw.get("start_new_session") or kw.get("creationflags")  # grupo propio
+            self.p = real_popen(
+                ["python3", "-c", "import time; time.sleep(60)"],
+                **{k: v for k, v in kw.items() if k in ("stdin", "stdout", "stderr")},
+                **engine._popen_isolation(),
+            )
+            procs.append(self.p)
+
+        def __getattr__(self, name):
+            return getattr(self.p, name)
+
+    monkeypatch.setattr(engine.subprocess, "Popen", Slow)
+    threading.Timer(0.3, cancel.set).start()
+    start = time.monotonic()
+    with pytest.raises(engine.SeparationCancelled):
+        engine.read_audio(audio_file, cancel_event=cancel)
+    assert time.monotonic() - start < 10
+    assert procs[0].poll() is not None  # ffmpeg terminado
+
+
+def test_ffmpeg_failure_with_cancel_is_cancellation(tmp_path):
+    bad = tmp_path / "bad.mp3"
+    bad.write_bytes(b"no es audio")
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(engine.SeparationCancelled):
+        engine.read_audio(bad, cancel_event=cancel)
+
+
+def test_keyboard_interrupt_is_cancellation(audio, tmp_path, monkeypatch):
+    monkeypatch.setattr(engine, "load_model", lambda: FakeModel())
+
+    def interrupt(*a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("demucs.apply.apply_model", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        run(audio, tmp_path)
+    assert list((tmp_path / "lib").iterdir()) == []
+
+
+def test_gpu_fallback_releases_after_except(audio, tmp_path, monkeypatch):
+    order = []
+    monkeypatch.setattr(engine, "load_model", lambda: FakeModel())
+    monkeypatch.setattr("demucs.apply.apply_model", fake_apply(fail_on=("cuda",)))
+    monkeypatch.setattr(
+        engine, "_release_gpu", lambda m: order.append(("release", sys.exc_info()[0]))
+    )
+    run(audio, tmp_path, device="cuda")
+    # liberado tras el fallo, ya fuera del except (sin excepción activa)
+    assert order == [("release", None)]
+
+
+def test_original_copy_not_readonly(audio, tmp_path, patched):
+    import os
+    import stat
+
+    os.chmod(audio, stat.S_IREAD)
+    result = run(audio, tmp_path)
+    assert os.stat(result.path / "original.wav").st_mode & stat.S_IWRITE

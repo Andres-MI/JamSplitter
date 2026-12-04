@@ -227,3 +227,17 @@ Fase 8: distribución pública para todas las plataformas.
 - **Fase 4:** "Implementa tú 4.1 y la lógica de 4.2. Lanza `implementador` para la UI de 4.2, 4.3 y 4.5, y `ayudante` para 4.4. Termina con `revisor`."
 - **Fase 8:** "Empieza por 8.5, 8.7 y 8.9: preséntame las opciones y costes antes de implementar nada. Después lanza `implementador` para el resto."
 - **Resto:** "Haz la fase N siguiendo los agentes indicados en cada tarea del PLAN."
+- Locks: `numba<=0.62.1` y `llvmlite<=0.45.1` en `constraints/torch-2.2.txt` (las últimas con rueda cp311
+  macOS x86_64; llvmlite 0.50/numba 0.68 ya no la tienen). `scripts/update-locks.sh` termina verificando los
+  cuatro locks con `uv pip install --dry-run --only-binary :all: --python-platform <destino>` y sus índices
+  (falla si alguno no resuelve); el job `locks` de CI hace lo mismo.
+- Cancelación: ffmpeg se lanza en su propio grupo de procesos (no recibe el Ctrl+C de la consola), se sondea
+  `cancel_event` y se termina si se cancela; un fallo con cancelación activa es `SeparationCancelled`.
+  `KeyboardInterrupt` cuenta como cancelación (se borra la carpeta).
+- GPU: tras el fallo se guarda solo el mensaje, se sale del `except` y entonces se libera (`_release_gpu`:
+  `gc` + `cuda.empty_cache` + `torch.mps.empty_cache` si existe); también tras una separación correcta en GPU.
+- `backend/fsutil.remove_tree` (rmtree que vence el solo-lectura de Windows); el original se copia con `copyfile`.
+- CLI/doctor: sin secuencias ANSI (relleno con espacios tras `\r`; sin TTY, líneas solo al cambiar de etapa o cada
+  10 %); `stdout/stderr.reconfigure(errors="replace")`. `anonymize` en Windows ignora mayúsculas, trata la forma
+  8.3 del home y sustituye el nombre de usuario (>= 3 caracteres) por `<usuario>`. RAM en macOS: `sysctl hw.memsize`.
+- El lock global de `_patch_lock` durante la inferencia es intencionado: la fase 2 usa una cola de un trabajo a la vez.

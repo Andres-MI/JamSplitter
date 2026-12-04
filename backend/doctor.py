@@ -9,10 +9,12 @@ bien (torch y demucs importan, ffmpeg existe) y 1 si no.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib
 import importlib.metadata
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -49,14 +51,56 @@ class Section:
 # ---------------------------------------------------------------- utilidades
 
 
-def anonymize(text: object, home: str | None = None) -> str:
-    """Sustituye el directorio personal por ``~`` (también con separadores mezclados)."""
+def _short_path_83(path: str) -> str | None:
+    """Forma corta 8.3 de una ruta en Windows (``None`` si no aplica o no se puede)."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+
+        buf = ctypes.create_unicode_buffer(32768)
+        n = ctypes.windll.kernel32.GetShortPathNameW(path, buf, len(buf))  # type: ignore[attr-defined]
+        return buf.value if 0 < n < len(buf) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _replace_ci(text: str, needle: str, repl: str) -> str:
+    return re.sub(re.escape(needle), lambda _m: repl, text, flags=re.IGNORECASE)
+
+
+def anonymize(
+    text: object,
+    home: str | None = None,
+    username: str | None = None,
+    *,
+    windows: bool | None = None,
+) -> str:
+    """Sustituye el directorio personal por ``~`` y el nombre de usuario por ``<usuario>``.
+
+    El home se reconoce con separadores mezclados; en Windows, sin distinguir mayúsculas y
+    también en su forma corta 8.3. El nombre de usuario solo se sustituye si tiene >= 3
+    caracteres (para no destrozar texto corto).
+    """
     out = str(text)
+    windows = os.name == "nt" if windows is None else windows
     home = str(Path.home()) if home is None else home
-    if not home or home in ("/", "\\"):
-        return out
-    for variant in {home, home.replace("\\", "/"), home.replace("/", "\\")}:
-        out = out.replace(variant, "~")
+    if home and home not in ("/", "\\"):
+        variants = {home, home.replace("\\", "/"), home.replace("/", "\\")}
+        short = _short_path_83(home) if windows else None
+        if short:
+            variants |= {short, short.replace("\\", "/")}
+        # Primero las variantes más largas, para no dejar restos de una más corta.
+        for variant in sorted(variants, key=len, reverse=True):
+            out = _replace_ci(out, variant, "~") if windows else out.replace(variant, "~")
+    if username is None:
+        username = os.environ.get("USERNAME") or os.environ.get("USER") or ""
+    if len(username) >= 3:
+        out = (
+            _replace_ci(out, username, "<usuario>")
+            if windows
+            else out.replace(username, "<usuario>")
+        )
     return out
 
 
@@ -93,11 +137,25 @@ def total_ram_bytes() -> int | None:
             if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):  # type: ignore[attr-defined]
                 return None
             return int(status.ullTotalPhys)
+        if sys.platform == "darwin":
+            return _darwin_ram_bytes()
         pages = os.sysconf("SC_PHYS_PAGES")
         size = os.sysconf("SC_PAGE_SIZE")
         if pages <= 0 or size <= 0:
             return None
         return int(pages) * int(size)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _darwin_ram_bytes() -> int | None:
+    """RAM total en macOS con ``sysctl -n hw.memsize`` (``SC_PHYS_PAGES`` no existe allí)."""
+    try:
+        out = subprocess.run(
+            ["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=5, check=False
+        ).stdout
+        value = int(out.strip())
+        return value if value > 0 else None
     except Exception:  # noqa: BLE001
         return None
 
@@ -362,6 +420,11 @@ def main(argv: list[str] | None = None) -> int:
         "--no-test", action="store_true", help="No ejecutar la prueba de separación de 2 s"
     )
     args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):  # stdout redirigido en Windows (cp1252)
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            with contextlib.suppress(Exception):
+                reconfigure(errors="replace")
     sections = run_checks(run_test=not args.no_test)
     print(format_report(sections))
     return exit_code(sections)

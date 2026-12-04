@@ -14,6 +14,7 @@ futura no tuviera ese ``tqdm``, se degrada a progreso solo por latido, sin rompe
 from __future__ import annotations
 
 import contextlib
+import gc
 import json
 import logging
 import os
@@ -34,6 +35,7 @@ import numpy as np
 import soundfile as sf
 
 from backend import config
+from backend.fsutil import remove_tree
 
 from .device import select_device
 from .model import MODEL_NAME, load_model
@@ -67,29 +69,75 @@ class SongResult:
 # --------------------------------------------------------------------------- lectura de audio
 
 
-def read_audio(path: Path, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
+def _popen_isolation() -> dict[str, Any]:
+    """Lanza el hijo en su propio grupo de procesos: no recibe el Ctrl+C de la consola."""
+    if os.name == "nt":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}  # type: ignore[attr-defined]
+    return {"start_new_session": True}
+
+
+def _stop_process(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    with contextlib.suppress(Exception):
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+def read_audio(
+    path: Path,
+    sample_rate: int = SAMPLE_RATE,
+    cancel_event: threading.Event | None = None,
+) -> np.ndarray:
     """Convierte cualquier entrada a WAV float 44,1 kHz estéreo con ffmpeg y la lee.
 
-    Devuelve un array float32 de forma (2, muestras).
+    Devuelve un array float32 de forma (2, muestras). ffmpeg corre en su propio grupo de
+    procesos (el Ctrl+C de la consola solo llega a Python) y se termina si se cancela.
+    Lanza ``SeparationCancelled`` si ``cancel_event`` se activa.
     """
     import imageio_ffmpeg
+
+    def cancelled() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
 
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     with tempfile.TemporaryDirectory(prefix="jamsplitter_") as tmp:
         wav = Path(tmp) / "input.wav"
+        err_file = Path(tmp) / "stderr.txt"
         cmd = [
             ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(path),
             "-vn", "-ac", "2", "-ar", str(sample_rate), "-c:a", "pcm_f32le", "-f", "wav",
             str(wav),
         ]  # fmt: skip
         try:
-            proc = subprocess.run(
-                cmd, check=False, capture_output=True, text=True, errors="replace"
-            )
+            with open(err_file, "wb") as err:
+                proc = subprocess.Popen(
+                    cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
+                    **_popen_isolation(),
+                )  # fmt: skip
+                try:
+                    while True:
+                        try:
+                            proc.wait(timeout=0.1)
+                            break
+                        except subprocess.TimeoutExpired:
+                            if cancelled():
+                                raise SeparationCancelled("Separación cancelada.") from None
+                finally:
+                    _stop_process(proc)
         except OSError as exc:
             raise AudioReadError(f"No se pudo ejecutar ffmpeg: {exc}") from exc
+        if cancelled():
+            raise SeparationCancelled("Separación cancelada.")
         if proc.returncode != 0 or not wav.is_file():
-            detail = (proc.stderr or "").strip().splitlines()
+            text = (
+                err_file.read_text(encoding="utf-8", errors="replace") if err_file.exists() else ""
+            )
+            detail = text.strip().splitlines()
             raise AudioReadError(
                 f"No se pudo leer el audio de «{Path(path).name}»"
                 + (f": {detail[-1]}" if detail else ".")
@@ -173,6 +221,9 @@ def _demucs_progress(step: Callable[[float], None], passes: int) -> Iterator[Non
             yield item
         step((index + 1) / passes)
 
+    # Este lock se mantiene durante toda la inferencia a propósito: el parche de
+    # demucs.apply.tqdm es global al proceso, así que solo puede haber una separación a la
+    # vez. La fase 2 usa una cola de un trabajo a la vez, por lo que no hay contención.
     with _patch_lock:
         original = demucs_apply.tqdm
         demucs_apply.tqdm = types.SimpleNamespace(tqdm=wrapper)
@@ -207,14 +258,24 @@ def _run_model(model, wav: np.ndarray, device: str, reporter: _Reporter) -> np.n
     return sources * std + mean
 
 
-def _release_gpu(model) -> None:
-    with contextlib.suppress(Exception):
-        model.to("cpu")
+def _empty_cache() -> None:
+    """Vacía la caché de la GPU si existe (CUDA o MPS); compatible con torch 2.2."""
     with contextlib.suppress(Exception):
         import torch
 
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+        mps = getattr(torch, "mps", None)
+        if mps is not None and hasattr(mps, "empty_cache"):
+            with contextlib.suppress(Exception):
+                mps.empty_cache()
+
+
+def _release_gpu(model) -> None:
+    with contextlib.suppress(Exception):
+        model.to("cpu")
+    gc.collect()
+    _empty_cache()
 
 
 def _write_meta(song_dir: Path, meta: dict[str, Any]) -> None:
@@ -270,14 +331,15 @@ def separate(
 
     try:
         reporter.emit("loading_model", 0.0, "Leyendo el audio")
-        shutil.copy2(source, song_dir / f"original{suffix}")
-        wav = read_audio(source)
+        shutil.copyfile(source, song_dir / f"original{suffix}")
+        wav = read_audio(source, cancel_event=cancel_event)
         meta["duration_seconds"] = round(wav.shape[1] / SAMPLE_RATE, 3)
         reporter.emit("loading_model", 0.3, "Cargando el modelo")
         model = load_model()
         reporter.emit("loading_model", 1.0, "Modelo cargado")
 
         with reporter.heartbeat():
+            failure: str | None = None
             try:
                 sources = _run_model(model, wav, device, reporter)
             except SeparationCancelled:
@@ -285,13 +347,21 @@ def separate(
             except Exception as exc:
                 if device == "cpu":
                     raise
-                logger.warning("Falló la separación en %s (%s); se reintenta en cpu.", device, exc)
+                failure = str(exc) or exc.__class__.__name__  # solo el texto, no la excepción
+            if failure is not None:
+                # Fuera del except: así la excepción (y sus tensores) ya no están referenciados
+                # cuando se vacía la caché de la GPU.
+                logger.warning(
+                    "Falló la separación en %s (%s); se reintenta en cpu.", device, failure
+                )
                 _release_gpu(model)
                 meta["fallback_from"] = device
                 meta["device"] = "cpu"
                 reporter.emit("separating", 0.0, f"Fallo en {device}; reintentando en CPU")
                 sources = _run_model(model, wav, "cpu", reporter)
 
+        if meta["device"] in ("cuda", "mps"):
+            _release_gpu(model)  # libera la caché también tras una separación correcta
         names = list(model.sources)
         for i, name in enumerate(names):
             reporter.emit("saving", i / len(names), f"Guardando {name}")
@@ -310,12 +380,12 @@ def separate(
         reporter.emit("done", 1.0, "Listo")
         return SongResult(id=song_id, path=song_dir, meta=meta)
 
-    except SeparationCancelled:
-        shutil.rmtree(song_dir, ignore_errors=True)
+    except (SeparationCancelled, KeyboardInterrupt):
+        remove_tree(song_dir)
         raise
     except BaseException as exc:
         # Error real: se conserva la carpeta con status "error" para poder mostrarlo.
-        shutil.rmtree(stems_dir, ignore_errors=True)
+        remove_tree(stems_dir)
         meta["status"] = "error"
         meta["stems"] = []
         meta["error"] = str(exc) or exc.__class__.__name__

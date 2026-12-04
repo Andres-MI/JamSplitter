@@ -34,3 +34,25 @@ generar "$LOCKS/macos-x86_64.txt"        "$LOCKS/constraints/torch-2.2.txt"  x86
 generar "$LOCKS/linux-x86_64-cpu.txt"    "$LOCKS/constraints/torch-2.11.txt" x86_64-manylinux_2_28    "$TORCH_IDX/cpu"
 generar "$LOCKS/windows-x86_64-cpu.txt"  "$LOCKS/constraints/torch-2.11.txt" x86_64-pc-windows-msvc   "$TORCH_IDX/cpu"
 generar "$LOCKS/windows-x86_64-cuda.txt" "$LOCKS/constraints/torch-2.11.txt" x86_64-pc-windows-msvc   "$TORCH_IDX/$CUDA_TAG"
+
+# Comprobación: cada lock debe resolverse con SOLO ruedas binarias para su plataforma destino
+# (evita pines sin rueda, p. ej. versiones sin build para macOS Intel). Falla si alguna no resuelve.
+verificar() {
+  local lock="$1" platform="$2" index="$3"
+  local cmd=(uv pip install --dry-run --only-binary :all: --python-platform "$platform"
+             --python-version 3.11 -r "$lock" --quiet)
+  if [ -n "$index" ]; then
+    cmd+=(--index-url "$index" --extra-index-url "$PYPI" --index-strategy unsafe-best-match)
+  fi
+  if "${cmd[@]}"; then
+    echo "OK  ruedas binarias: $lock ($platform)"
+  else
+    echo "ERROR: $lock no resuelve solo con ruedas binarias para $platform" >&2
+    return 1
+  fi
+}
+
+verificar "$LOCKS/macos-x86_64.txt"        x86_64-apple-darwin    ""
+verificar "$LOCKS/linux-x86_64-cpu.txt"    x86_64-manylinux_2_28  "$TORCH_IDX/cpu"
+verificar "$LOCKS/windows-x86_64-cpu.txt"  x86_64-pc-windows-msvc "$TORCH_IDX/cpu"
+verificar "$LOCKS/windows-x86_64-cuda.txt" x86_64-pc-windows-msvc "$TORCH_IDX/$CUDA_TAG"
