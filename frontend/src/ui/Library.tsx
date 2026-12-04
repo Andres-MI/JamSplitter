@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { api, AUDIO_EXTENSIONS, type Job, type Song } from '../api'
+import { api, ApiError, AUDIO_EXTENSIONS, type Job, type Song } from '../api'
 import { SongRow } from './SongRow'
 import { sortSongs, useLibrary } from './useLibrary'
 import './library.css'
@@ -31,7 +31,9 @@ export function Library() {
         const { song, job } = await api.uploadSong(file)
         lib.upsert(song, job)
       } catch (e) {
-        fail('library.uploadError', { name: file.name, message: msg(e) })
+        if (e instanceof ApiError && e.status === 413) fail('library.uploadTooLarge', { name: file.name })
+        else if (e instanceof ApiError && e.status === 403) fail('library.uploadForbidden', { name: file.name })
+        else fail('library.uploadError', { name: file.name, message: msg(e) })
       } finally {
         setUploading((n) => n - 1)
       }
@@ -127,6 +129,11 @@ export function Library() {
       {notice ? (
         <p className="notice" role="alert">
           {notice}
+        </p>
+      ) : null}
+      {lib.offline && !lib.error ? (
+        <p className="notice subtle" role="status">
+          {t('common.offline')}
         </p>
       ) : null}
       {lib.error ? (

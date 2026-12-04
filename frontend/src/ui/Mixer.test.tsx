@@ -142,3 +142,67 @@ test('muestra el error de carga', async () => {
   renderMixer()
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('HTTP 404'))
 })
+
+test('el deslizador sigue la reproducción tras usarlo y solo hace seek al soltar', async () => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+  try {
+    renderMixer()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50)
+    })
+    const slider = screen.getByLabelText('Posición de reproducción') as HTMLInputElement
+    slider.focus()
+    fireEvent.pointerDown(slider)
+    fireEvent.change(slider, { target: { value: '30' } })
+    fireEvent.change(slider, { target: { value: '40' } })
+    expect(engine.seek).not.toHaveBeenCalled()
+    expect(screen.getByTestId('current-time')).toHaveTextContent('0:40')
+    // Mientras se arrastra, la reproducción no pisa el valor.
+    engine.position = 10
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    expect(slider.value).toBe('40')
+    fireEvent.pointerUp(window)
+    expect(engine.seek).toHaveBeenCalledTimes(1)
+    expect(engine.seek).toHaveBeenCalledWith(40)
+    // Sigue con el foco, pero vuelve a seguir la reproducción.
+    expect(document.activeElement).toBe(slider)
+    engine.position = 70
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    expect(slider.value).toBe('70')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('teclado en el deslizador: seek al soltar la tecla', async () => {
+  renderMixer()
+  const slider = (await screen.findByLabelText('Posición de reproducción')) as HTMLInputElement
+  fireEvent.keyDown(slider, { key: 'ArrowRight' })
+  fireEvent.change(slider, { target: { value: '5' } })
+  expect(engine.seek).not.toHaveBeenCalled()
+  fireEvent.keyUp(slider, { key: 'ArrowRight' })
+  expect(engine.seek).toHaveBeenCalledWith(5)
+})
+
+test('Espacio sobre un botón M/S no alterna la reproducción', async () => {
+  renderMixer()
+  const mute = await screen.findByRole('button', { name: 'Silenciar Bajo' })
+  const down = new KeyboardEvent('keydown', { code: 'Space', bubbles: true, cancelable: true })
+  mute.dispatchEvent(down)
+  expect(down.defaultPrevented).toBe(false)
+  expect(engine.toggle).not.toHaveBeenCalled()
+  // En el cuerpo de la página sí.
+  fireEvent.keyDown(document.body, { code: 'Space' })
+  expect(engine.toggle).toHaveBeenCalledTimes(1)
+})
+
+test('muestra el error si toggle se rechaza', async () => {
+  engine.toggle.mockRejectedValueOnce(new Error('NotAllowedError'))
+  renderMixer()
+  fireEvent.click(await screen.findByRole('button', { name: 'Reproducir' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo reproducir el audio: NotAllowedError')
+})

@@ -198,3 +198,27 @@ test('muestra el error de carga de la biblioteca', async () => {
   render(<Library />)
   expect(await screen.findByText(/No se pudo cargar la biblioteca: caído/)).toBeInTheDocument()
 })
+
+test('subida demasiado grande (413) muestra un mensaje claro', async () => {
+  fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if ((init?.method ?? 'GET') === 'POST')
+      return new Response(JSON.stringify({ detail: 'Payload Too Large' }), { status: 413 })
+    return new Response(JSON.stringify(String(input).endsWith('/system') ? { device: 'cpu' } : []), { status: 200 })
+  })
+  render(<Library />)
+  await screen.findByText(/Todavía no hay canciones/)
+  fireEvent.change(screen.getByTestId('file-input'), { target: { files: [new File(['x'], 'enorme.wav')] } })
+  expect(await screen.findByRole('alert')).toHaveTextContent('«enorme.wav» es demasiado grande para subirlo.')
+})
+
+test('muestra el aviso "Sin conexión con la app" cuando falla el servidor', async () => {
+  backend.songs = [makeSong({ status: 'processing' })]
+  backend.jobs = [makeJob()]
+  render(<Library />)
+  await screen.findByText('Mi canción')
+  fetchMock.mockImplementation(async () => {
+    throw new TypeError('Failed to fetch')
+  })
+  expect(await screen.findByText('Sin conexión con la app', {}, { timeout: 3000 })).toBeInTheDocument()
+  expect(screen.getByText('Mi canción')).toBeInTheDocument()
+})

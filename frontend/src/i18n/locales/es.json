@@ -7,7 +7,10 @@
     "cancel": "Cancelar",
     "loading": "Cargando…",
     "back": "Volver a la biblioteca",
-    "retry": "Reintentar"
+    "retry": "Reintentar",
+    "offline": "Sin conexión con la app",
+    "errorTitle": "Algo ha fallado",
+    "errorBody": "La pantalla ha tenido un error inesperado."
   },
   "system": {
     "gpu": "Separando con GPU",
@@ -24,6 +27,8 @@
     "uploading": "Subiendo…",
     "loadError": "No se pudo cargar la biblioteca: {{message}}",
     "uploadError": "No se pudo subir «{{name}}»: {{message}}",
+    "uploadTooLarge": "«{{name}}» es demasiado grande para subirlo.",
+    "uploadForbidden": "El servidor ha rechazado la subida de «{{name}}». Abre la app desde su propia dirección.",
     "actionError": "No se pudo completar la acción: {{message}}",
     "unsupported": "«{{name}}» no tiene un formato de audio admitido.",
     "bpm": "{{bpm}} BPM",
@@ -66,6 +71,7 @@
     "volume": "Volumen de {{track}}",
     "waveform": "Forma de onda de {{track}}; pulsa para saltar",
     "tracks": "Pistas",
+    "audioError": "No se pudo reproducir el audio: {{message}}",
     "notReady": "Esta canción todavía no está separada."
   },
   "tracks": {

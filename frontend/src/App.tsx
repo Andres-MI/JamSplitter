@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import './i18n'
+import { ErrorBoundary } from './ui/ErrorBoundary'
 import { Library } from './ui/Library'
 import { Mixer } from './ui/Mixer'
 import { parseHash, type Route } from './ui/route'
@@ -16,7 +17,9 @@ function App() {
 
   return (
     <main className="app">
-      {route.page === 'song' ? <Mixer key={route.id} songId={route.id} /> : <Library />}
+      <ErrorBoundary key={route.page === 'song' ? route.id : 'library'}>
+        {route.page === 'song' ? <Mixer key={route.id} songId={route.id} /> : <Library />}
+      </ErrorBoundary>
     </main>
   )
 }

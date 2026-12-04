@@ -15,11 +15,12 @@ interface Props {
 
 type Phase = { kind: 'loading'; progress: number } | { kind: 'ready' } | { kind: 'error'; message: string }
 
-const isTextField = (el: EventTarget | null) =>
-  el instanceof HTMLElement &&
-  (el.tagName === 'TEXTAREA' ||
-    el.tagName === 'SELECT' ||
-    (el.tagName === 'INPUT' && (el as HTMLInputElement).type !== 'range'))
+/** Elements that handle Space themselves (typing, activating, or moving a slider). */
+const SPACE_OWNERS =
+  'input, textarea, select, button, a, [role="button"], [role="slider"], [contenteditable]:not([contenteditable="false"])'
+const SLIDER_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
+const ownsSpaceKey = (el: EventTarget | null) =>
+  el instanceof Element && el.closest(SPACE_OWNERS) !== null
 
 export function Mixer({ songId, createEngine = () => new AudioEngine() }: Props) {
   const { t } = useTranslation()
@@ -31,11 +32,16 @@ export function Mixer({ songId, createEngine = () => new AudioEngine() }: Props)
   const [peaks, setPeaks] = useState<Peaks | null>(null)
   const [playing, setPlaying] = useState(false)
   const [duration, setDuration] = useState(0)
+  const [audioError, setAudioError] = useState<string | null>(null)
 
   const wrapRef = useRef<HTMLDivElement>(null)
   const timeRef = useRef<HTMLSpanElement>(null)
   const sliderRef = useRef<HTMLInputElement>(null)
   const factory = useRef(createEngine)
+  /** True from pointerdown/keydown on the position slider until release. */
+  const draggingRef = useRef(false)
+  const dragChangedRef = useRef(false)
+  const stopDragRef = useRef<(() => void) | null>(null)
 
   // Load song, stems and peaks; one engine per mount, disposed on exit.
   useEffect(() => {
@@ -95,7 +101,7 @@ export function Mixer({ songId, createEngine = () => new AudioEngine() }: Props)
           lastText = text
         }
         const slider = sliderRef.current
-        if (slider && document.activeElement !== slider) slider.value = String(pos)
+        if (slider && !draggingRef.current) slider.value = String(pos)
       }
       frame = requestAnimationFrame(tick)
     }
@@ -103,11 +109,16 @@ export function Mixer({ songId, createEngine = () => new AudioEngine() }: Props)
     return () => cancelAnimationFrame(frame)
   }, [phase.kind, duration])
 
-  const toggle = () => void engineRef.current?.toggle()
+  const toggle = () => {
+    setAudioError(null)
+    engineRef.current?.toggle().catch((e: unknown) => {
+      setAudioError(e instanceof Error ? e.message : String(e))
+    })
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || isTextField(e.target)) return
+      if (e.code !== 'Space' || ownsSpaceKey(e.target)) return
       e.preventDefault() // also stops a focused button from "clicking" on Space
       if (e.type === 'keydown' && !e.repeat) toggle()
     }
@@ -137,6 +148,42 @@ export function Mixer({ songId, createEngine = () => new AudioEngine() }: Props)
     patchMix(name, { volume })
   }
   const seekFraction = (f: number) => engineRef.current?.seek(f * duration)
+
+  // Position slider: while the user holds it (pointer or key) only the view
+  // follows the thumb; one seek happens on release. Seeking on every `input`
+  // would restart the stretcher/sources dozens of times per second.
+  const endDrag = () => {
+    stopDragRef.current?.()
+    stopDragRef.current = null
+    if (!draggingRef.current) return
+    draggingRef.current = false
+    const slider = sliderRef.current
+    if (slider && dragChangedRef.current) engineRef.current?.seek(Number(slider.value))
+    dragChangedRef.current = false
+  }
+  const startDrag = (viaPointer: boolean) => {
+    if (draggingRef.current) return
+    draggingRef.current = true
+    dragChangedRef.current = false
+    if (!viaPointer) return
+    const up = () => endDrag()
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+    stopDragRef.current = () => {
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+    }
+  }
+  const onSliderChange = (value: number) => {
+    if (!draggingRef.current) {
+      engineRef.current?.seek(value) // programmatic or assistive change, no gesture
+      return
+    }
+    dragChangedRef.current = true
+    if (timeRef.current) timeRef.current.textContent = formatTime(value)
+    if (duration > 0) wrapRef.current?.style.setProperty('--pos', String(value / duration))
+  }
+  useEffect(() => () => stopDragRef.current?.(), [])
 
   const anySoloed = Object.values(mixes).some((m) => m.soloed)
 
@@ -190,9 +237,19 @@ export function Mixer({ songId, createEngine = () => new AudioEngine() }: Props)
               step={0.01}
               defaultValue={0}
               aria-label={t('mixer.position')}
-              onChange={(e) => engineRef.current?.seek(Number(e.target.value))}
+              onPointerDown={() => startDrag(true)}
+              onKeyDown={(e) => SLIDER_KEYS.has(e.key) && startDrag(false)}
+              onKeyUp={endDrag}
+              onBlur={endDrag}
+              onChange={(e) => onSliderChange(Number(e.target.value))}
             />
           </div>
+
+          {audioError ? (
+            <p className="notice" role="alert">
+              {t('mixer.audioError', { message: audioError })}
+            </p>
+          ) : null}
 
           <div ref={wrapRef} className="tracks-wrap" style={{ '--pos': 0 } as React.CSSProperties}>
             <ul className="tracks" aria-label={t('mixer.tracks')}>
