@@ -1,4 +1,4 @@
-# Plan — Mezclador Inverso
+# Plan — JamSplitter
 
 Leyenda: `[ ]` pendiente · `[x]` hecha · **Agente** sugerido: `opus` (sesión principal),
 `implementador` (Sonnet), `ayudante` (Haiku), `revisor` (Sonnet).

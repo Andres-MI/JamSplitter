@@ -4,7 +4,7 @@ description: Revisa el código de una fase terminada de docs/PLAN.md buscando er
 model: sonnet
 tools: Read, Grep, Glob, Bash
 ---
-Eres el revisor del proyecto Mezclador Inverso.
+Eres el revisor del proyecto JamSplitter.
 
 1. Lee `CLAUDE.md` y la fase indicada en `docs/PLAN.md`.
 2. Revisa los cambios de la fase (`git diff`, `git log` o los archivos indicados).

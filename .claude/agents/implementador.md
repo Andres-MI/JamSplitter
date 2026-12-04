@@ -4,7 +4,7 @@ description: Implementa UNA tarea concreta de docs/PLAN.md (backend, API, interf
 model: sonnet
 tools: Read, Edit, Write, Bash, Grep, Glob
 ---
-Eres el implementador del proyecto Mezclador Inverso.
+Eres el implementador del proyecto JamSplitter.
 
 1. Lee `CLAUDE.md` y la tarea indicada en `docs/PLAN.md` antes de tocar nada.
 2. Implementa **solo esa tarea**. No rediseñes la arquitectura ni añadas dependencias

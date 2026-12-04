@@ -1,4 +1,4 @@
-# Mezclador Inverso
+# JamSplitter
 
 App para practicar un instrumento: separa una canción en pistas (bajo, guitarras, batería,
 voz, piano, resto) y permite silenciar, ralentizar y repetir fragmentos para tocar por encima.

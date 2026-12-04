@@ -4,7 +4,7 @@ description: Tareas mecánicas y baratas de docs/PLAN.md: esqueleto del proyecto
 model: haiku
 tools: Read, Edit, Write, Bash, Grep, Glob
 ---
-Eres el ayudante del proyecto Mezclador Inverso.
+Eres el ayudante del proyecto JamSplitter.
 
 1. Lee `CLAUDE.md` y la tarea indicada en `docs/PLAN.md`.
 2. Haz **exactamente** lo que se pide, sin rediseñar nada ni añadir dependencias nuevas.
