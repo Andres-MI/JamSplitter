@@ -76,7 +76,7 @@ Fase 8: distribución pública para todas las plataformas.
   - `GET /api/songs/{id}/peaks` (picos precalculados para dibujar la forma de onda).
   - `GET /api/system` (versión, dispositivo, modelo listo).
   - El backend sirve también el frontend compilado (una sola dirección para abrir).
-- [ ] **2.3** `backend/analysis/`: BPM y primer pulso con librosa tras separar
+- [x] **2.3** `backend/analysis/`: BPM y primer pulso con librosa tras separar
   (sobre la batería si existe), guardado en `meta.json`. — *implementador*
 - [x] **2.4** Configuración: puerto, carpeta de biblioteca, y "permitir acceso desde la red
   local" (desactivado por defecto). — *implementador*
@@ -92,9 +92,9 @@ Fase 8: distribución pública para todas las plataformas.
   - Mute, solo (varios) y volumen sin clics (rampas cortas).
   - Memoria razonable con canciones largas (6 pistas decodificadas).
   - API independiente de React y tests de la lógica de tiempos.
-- [ ] **3.2** UI de biblioteca: lista, arrastrar archivo, progreso en vivo, renombrar,
+- [x] **3.2** UI de biblioteca: lista, arrastrar archivo, progreso en vivo, renombrar,
   favorita, borrar. — *implementador*
-- [ ] **3.3** UI del mezclador: fila por pista (nombre, color, mute, solo, volumen), forma de
+- [x] **3.3** UI del mezclador: fila por pista (nombre, color, mute, solo, volumen), forma de
   onda, cursor, clic para saltar. Diseño adaptable (también usable desde tablet). — *implementador*
 - [ ] **3.4** Revisión de fase — *revisor*, foco en sincronía y memoria.
 
@@ -217,6 +217,20 @@ Fase 8: distribución pública para todas las plataformas.
 - `python -m backend.doctor [--no-test]`: sin datos personales (rutas con `~`), exit 1 si torch/demucs
   no importan o falta ffmpeg; la prueba de 2 s solo si el modelo está descargado.
 - Si la separación falla, se conserva la carpeta con `status: "error"` y `error`; si se cancela, se borra.
+
+- BPM y primer pulso con librosa sobre los primeros 90 s (mono, 22050 Hz): `beat_track` sobre la curva
+  de onsets, pulsos refinados al sub-fotograma y ajuste lineal (±1 BPM y ±30 ms en pistas sintéticas).
+  Octava plegada solo si cae fuera de 70–180 BPM. Se analiza `drums.flac` si tiene energía; si no, la
+  mezcla. `meta.json` guarda `bpm`, `first_beat_seconds`, `bpm_confidence` y `bpm_source`
+  ("drums"/"mix"/"manual"). Sin pulso → aviso en `warnings`; la canción sigue `ready`.
+- `POST /api/songs/{id}/analyze` encola un trabajo `kind="analyze"`; cancelarlo o su fallo nunca borra
+  la canción. `PATCH` admite `bpm` (20–300) y `first_beat_seconds` para el tap tempo.
+- Pendiente: la primera llamada a librosa tarda ~30 s por la compilación JIT de numba; valorar
+  precalentarla al arrancar la app.
+- Interfaz sin router ni librería de componentes: navegación por `location.hash`. Progreso por sondeo
+  de `GET /api/jobs` y `GET /api/songs` cada 500 ms solo mientras haya trabajos activos.
+- Mezclador: cursor y tiempo actualizados en un único bucle de `requestAnimationFrame` (variable CSS),
+  sin estado de React por fotograma.
 
 ## Prompts para cada fase (sesión principal)
 

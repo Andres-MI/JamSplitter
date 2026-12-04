@@ -38,6 +38,7 @@ MAX_FINISHED_KEPT = 100
 class Job:
     id: str
     song_id: str
+    kind: str = "separate"  # "separate" | "analyze" (solo post-procesos; la canción nunca se borra)
     status: str = "queued"
     stage: str = "queued"
     fraction: float = 0.0
@@ -117,12 +118,12 @@ class JobManager:
 
     # -- API pública
 
-    def submit(self, song_id: str) -> Job:
+    def submit(self, song_id: str, kind: str = "separate") -> Job:
         with self._lock:
             for job in self._jobs.values():
                 if job.song_id == song_id and job.status in ACTIVE:
                     raise ValueError("La canción ya tiene un trabajo activo.")
-            job = Job(id=uuid.uuid4().hex, song_id=song_id)
+            job = Job(id=uuid.uuid4().hex, song_id=song_id, kind=kind)
             self._jobs[job.id] = job
             self._queue.append(job.id)
             self._trim()
@@ -163,7 +164,8 @@ class JobManager:
                     self._queue.remove(job.id)
                 job.cancel_event.set()
                 self._finish(job, "cancelled", "Cancelado")
-                queued_song = job.song_id
+                if job.kind == "separate":
+                    queued_song = job.song_id
             elif job.status == "running":
                 job.cancel_event.set()
                 job.message = "Cancelando"
@@ -191,6 +193,7 @@ class JobManager:
         return {
             "id": job.id,
             "song_id": job.song_id,
+            "kind": job.kind,
             "status": job.status,
             "stage": job.stage,
             "fraction": job.fraction,
@@ -239,6 +242,9 @@ class JobManager:
         from backend.separation.engine import SeparationCancelled
 
         outcome, message, error = "done", "Listo", None
+        if job.kind == "analyze":
+            self._run_analysis(job)
+            return
         try:
             self.runner(job.song_id, lambda *a: self._progress(job, *a), job.cancel_event)
             if job.cancel_event.is_set():
@@ -254,6 +260,26 @@ class JobManager:
             error = str(exc) or exc.__class__.__name__
             with contextlib.suppress(LibraryError):
                 self.library.set_status(job.song_id, "error", error=error)
+        with self._lock:
+            self._finish(job, outcome, message, error)
+
+    def _run_analysis(self, job: Job) -> None:
+        """Re-análisis de una canción lista: la canción se conserva ante cancelación o error;
+        el fallo queda en el trabajo (no en ``warnings``)."""
+        from backend.separation.engine import SeparationCancelled
+
+        outcome, message, error = "done", "Listo", None
+        try:
+            for step in self.post_processes:
+                self._progress(job, "analyzing", 0.0, "Analizando")
+                step(self.library, job.song_id, job.cancel_event)
+            if job.cancel_event.is_set():
+                raise SeparationCancelled("Análisis cancelado.")
+        except (SeparationCancelled, KeyboardInterrupt):
+            outcome, message = "cancelled", "Cancelado"
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Análisis %s fallido: %s", job.id, exc)
+            outcome, message, error = "error", "Error", str(exc) or exc.__class__.__name__
         with self._lock:
             self._finish(job, outcome, message, error)
 

@@ -83,6 +83,9 @@ def new_meta(song_id: str, title: str, original_filename: str, original: str) ->
         "favorite": False,
         "mixer_state": None,
         "bpm": None,
+        "first_beat_seconds": None,
+        "bpm_confidence": None,
+        "bpm_source": None,  # "drums" | "mix" | "manual"
         "duration_seconds": None,
         "sample_rate": None,
         "model": None,
@@ -282,6 +285,8 @@ class Library:
         title: str | None = None,
         favorite: bool | None = None,
         mixer_state: dict[str, Any] | None = _UNSET,
+        bpm: float | None = None,
+        first_beat_seconds: float | None = None,
     ) -> Song:
         """Cambia los campos editables por el usuario. ``mixer_state=None`` lo borra."""
         changes: dict[str, Any] = {}
@@ -297,6 +302,20 @@ class Library:
             if mixer_state is not None and not isinstance(mixer_state, dict):
                 raise ValueError("«mixer_state» debe ser un objeto.")
             changes["mixer_state"] = mixer_state
+        if bpm is not None:
+            if isinstance(bpm, bool) or not isinstance(bpm, int | float) or not 20 <= bpm <= 300:
+                raise ValueError("«bpm» debe estar entre 20 y 300.")
+            changes["bpm"] = round(float(bpm), 2)
+            changes["bpm_source"] = "manual"
+        if first_beat_seconds is not None:
+            if isinstance(first_beat_seconds, bool) or not isinstance(
+                first_beat_seconds, int | float
+            ):
+                raise ValueError("«first_beat_seconds» debe ser un número.")
+            duration = self.get_song(song_id).meta.get("duration_seconds")
+            if first_beat_seconds < 0 or (duration and first_beat_seconds >= duration):
+                raise ValueError("«first_beat_seconds» debe estar entre 0 y la duración.")
+            changes["first_beat_seconds"] = round(float(first_beat_seconds), 3)
         return self.update_meta(song_id, changes)
 
     def set_status(

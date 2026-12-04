@@ -52,10 +52,12 @@ def main(argv: list[str] | None = None) -> int:
 
     import uvicorn
 
+    from backend.analysis import DEFAULT_POST_PROCESSES
+
     from .app import create_app
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-    app = create_app(settings)
+    app = create_app(settings, post_processes=list(DEFAULT_POST_PROCESSES))
     print(f"JamSplitter en http://127.0.0.1:{settings.port}", flush=True)
     if settings.allow_lan:
         lan = _lan_address()

@@ -68,6 +68,22 @@ def _line(text: str, key: tuple[str, int] | None = None) -> None:
     _progress.update(text, key)
 
 
+def _analyze(song, steps, cancel) -> str | None:
+    """Ejecuta los post-procesos tras separar. Un fallo es un aviso, no un error de la CLI."""
+    from backend.library import Library
+
+    _line("Analizando el tempo...", ("analyzing", 0))
+    warning = None
+    library = Library(song.path.parent)
+    for step in steps:
+        try:
+            step(library, song.id, cancel)
+        except Exception as exc:  # noqa: BLE001
+            warning = f"no se pudo analizar el tempo: {exc}"
+    _progress.end()
+    return warning
+
+
 def main(argv: list[str] | None = None) -> int:
     _reconfigure_streams()
     parser = argparse.ArgumentParser(
@@ -91,6 +107,8 @@ def main(argv: list[str] | None = None) -> int:
         os.environ[config.DATA_DIR_ENV] = args.data_dir
 
     # Se importa tras fijar el entorno; torch/demucs son lentos de cargar.
+    from backend.analysis import DEFAULT_POST_PROCESSES
+
     from . import model
     from .engine import AudioReadError, SeparationCancelled, separate
 
@@ -129,6 +147,8 @@ def main(argv: list[str] | None = None) -> int:
 
         result = separate(args.archivo, device=args.device, on_progress=on_progress,
                           cancel_event=cancel)  # fmt: skip
+        _progress.end()
+        analysis_warning = _analyze(result, DEFAULT_POST_PROCESSES, cancel)
     except (SeparationCancelled, KeyboardInterrupt):
         _progress.end()
         print("Cancelado.")
@@ -147,7 +167,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     _progress.end()
-    meta = result.meta
+    from backend.library import Library
+
+    meta = Library(result.path.parent).get_song(result.id).meta
     print(f"Canción separada: {meta['title']}")
     print(f"  Carpeta:     {result.path}")
     print(f"  Pistas:      {', '.join(meta['stems'])}")
@@ -157,6 +179,10 @@ def main(argv: list[str] | None = None) -> int:
         device += f" (falló {meta['fallback_from']}, se usó cpu)"
     print(f"  Dispositivo: {device}")
     print(f"  Tiempo:      {meta['elapsed_seconds']:.1f} s")
+    if meta.get("bpm"):
+        print(f"  Tempo:       {meta['bpm']} BPM (primer pulso en {meta['first_beat_seconds']} s)")
+    if analysis_warning:
+        print(f"  Aviso: {analysis_warning}")
     if meta["clipped_stems"]:
         print(f"  Aviso: se recortó el volumen de: {', '.join(meta['clipped_stems'])}")
     return 0

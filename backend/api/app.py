@@ -36,6 +36,8 @@ class SongPatch(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     favorite: bool | None = None
     mixer_state: dict[str, Any] | None = None
+    bpm: float | None = Field(default=None, ge=20, le=300)
+    first_beat_seconds: float | None = Field(default=None, ge=0)
 
 
 class SettingsUpdate(BaseModel):
@@ -181,6 +183,13 @@ def create_app(
             if len(json.dumps(body.mixer_state)) > MAX_MIXER_STATE_BYTES:
                 raise HTTPException(413, "El estado del mezclador es demasiado grande.")
             kwargs["mixer_state"] = body.mixer_state
+        if "bpm" in fields and body.bpm is not None:
+            kwargs["bpm"] = body.bpm
+        if "first_beat_seconds" in fields and body.first_beat_seconds is not None:
+            duration = library.get_song(song_id).meta.get("duration_seconds")
+            if duration and body.first_beat_seconds >= duration:
+                raise HTTPException(422, "El primer pulso debe estar dentro de la canción.")
+            kwargs["first_beat_seconds"] = body.first_beat_seconds
         return song_json(library.update_song(song_id, **kwargs))
 
     @api.delete("/songs/{song_id}", status_code=204)
@@ -203,6 +212,17 @@ def create_app(
             )
         song = library.set_status(song_id, "pending")
         job = jobs.submit(song_id)
+        return {"song": song_json(song), "job": jobs.get(job.id)}
+
+    @api.post("/songs/{song_id}/analyze", status_code=202)
+    def analyze_song(song_id: str):
+        song = library.get_song(song_id)
+        if song.meta.get("status") != "ready":
+            raise HTTPException(409, "Solo se pueden analizar canciones listas.")
+        try:
+            job = jobs.submit(song_id, kind="analyze")
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
         return {"song": song_json(song), "job": jobs.get(job.id)}
 
     @api.api_route("/songs/{song_id}/stems/{name}", methods=["GET", "HEAD"])
