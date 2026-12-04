@@ -1,0 +1,6 @@
+export { AudioEngine } from './engine'
+export type { EngineEvents, EngineOptions, TrackSource } from './engine'
+export { effectiveGains, isAudible, DEFAULT_MIX } from './mixer'
+export type { TrackMix } from './mixer'
+export { Transport, MIN_LOOP_SECONDS } from './transport'
+export type { LoopRegion, TransportState } from './transport'
