@@ -65,9 +65,9 @@ Fase 8: distribución pública para todas las plataformas.
 
 ## Fase 2 — API y biblioteca
 
-- [ ] **2.1** `backend/library/`: crear, listar, leer, renombrar, favorita, borrar;
+- [x] **2.1** `backend/library/`: crear, listar, leer, renombrar, favorita, borrar;
   carpeta configurable; `meta.json` con versión de esquema. — *implementador*
-- [ ] **2.2** `backend/api/` — *implementador*
+- [x] **2.2** `backend/api/` — *implementador*
   - `POST /api/songs` (subida) → crea canción y encola trabajo.
   - `GET /api/jobs/{id}` estado y progreso; `DELETE /api/jobs/{id}` cancela.
   - Cola de **un trabajo a la vez** fuera del hilo de la API.
@@ -78,14 +78,14 @@ Fase 8: distribución pública para todas las plataformas.
   - El backend sirve también el frontend compilado (una sola dirección para abrir).
 - [ ] **2.3** `backend/analysis/`: BPM y primer pulso con librosa tras separar
   (sobre la batería si existe), guardado en `meta.json`. — *implementador*
-- [ ] **2.4** Configuración: puerto, carpeta de biblioteca, y "permitir acceso desde la red
+- [x] **2.4** Configuración: puerto, carpeta de biblioteca, y "permitir acceso desde la red
   local" (desactivado por defecto). — *implementador*
-- [ ] **2.5** Tests de API con `TestClient` y separación simulada. — *ayudante*
+- [x] **2.5** Tests de API con `TestClient` y separación simulada. — *ayudante*
 - [ ] **2.6** Revisión de fase — *revisor*
 
 ## Fase 3 — Reproductor multipista
 
-- [ ] **3.1** **Motor de audio** `frontend/src/audio/` — *opus (sin subagente)*
+- [x] **3.1** **Motor de audio** `frontend/src/audio/` — *opus (sin subagente)*
   - Un `AudioContext`; cada pista a `AudioBuffer`; cadena `source → gain (volumen) → gain (mute/solo) → master`.
   - Todas las fuentes arrancan con el mismo `when` → sincronía exacta.
   - play / pausa / saltar / posición derivada del reloj.
@@ -241,3 +241,23 @@ Fase 8: distribución pública para todas las plataformas.
   10 %); `stdout/stderr.reconfigure(errors="replace")`. `anonymize` en Windows ignora mayúsculas, trata la forma
   8.3 del home y sustituye el nombre de usuario (>= 3 caracteres) por `<usuario>`. RAM en macOS: `sysctl hw.memsize`.
 - El lock global de `_patch_lock` durante la inferencia es intencionado: la fase 2 usa una cola de un trabajo a la vez.
+- API/biblioteca (fase 2): estados de canción `pending` -> `processing` -> `ready` | `error` (`meta["error"]`);
+  de trabajo `queued` -> `running` -> `done` | `error` | `cancelled`. Cancelar (en cola o en ejecución) borra la
+  canción; al arrancar, `pending`/`processing` pasan a `error` ("Interrumpida al cerrar la app") y se reintentan
+  con `POST /api/songs/{id}/retry`. Ids: uuid4 hex (32), validados con regex. `meta.json` es la fuente de
+  verdad, con `schema_version` y `MIGRATIONS[v]` (v -> v+1); escritura atómica y lock por canción.
+- Puerto por defecto **8765**, escucha en 127.0.0.1 (`allow_lan` -> 0.0.0.0). `settings.json` en la carpeta de datos
+  (`port`, `library_dir`, `allow_lan`); `PUT /api/settings` guarda y marca `restart_required` (los tres se aplican
+  al reiniciar). `python -m backend.api [--port N] [--lan] [--data-dir RUTA]` (`--port/--lan` no se persisten).
+  Sin autenticación: con `allow_lan` cualquiera en la red puede usar la API.
+- `peaks.json` (formato en `backend/library/peaks.py`): `{version:1, rate:100, duration_seconds, stems:{nombre:
+  [min0,max0,min1,max1,...]}}`, mono = media de canales, 3 decimales, cubos de 441 muestras (el último puede ser
+  más corto). Se calcula tras escribir cada FLAC (etapa `saving`), a partir de lo realmente guardado (ya recortado).
+- Punto de enganche para la 2.3: `JobManager(post_processes=[f(library, song_id, cancel_event)])` (también
+  `create_app(post_processes=...)`); se ejecutan tras separar con éxito (etapa `analyzing`); si fallan, el aviso
+  se guarda en `meta["warnings"]` y la canción queda `ready`. `meta["bpm"]` ya existe (null).
+- `create_app(settings, runner=, post_processes=, frontend_dist=)`; el runner por defecto descarga el modelo si
+  falta (como la CLI) y llama a `engine.separate_song`. `engine.separate(archivo)` (CLI) crea la canción en la
+  biblioteca y la separa. FastAPI 0.165 + opentelemetry-api 1.46 fallaba (telemetría integrada): se desactiva con
+  `telemetry={...}` si el constructor lo admite. Pistas con `FileResponse` (Range nativo en Starlette 1.x),
+  `Cache-Control: private, max-age=300`. Errores siempre `{"detail": "mensaje en español"}`.

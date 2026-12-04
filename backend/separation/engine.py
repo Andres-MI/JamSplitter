@@ -15,34 +15,28 @@ from __future__ import annotations
 
 import contextlib
 import gc
-import json
 import logging
 import os
-import shutil
 import subprocess
 import tempfile
 import threading
 import time
 import types
-import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import soundfile as sf
 
-from backend import config
-from backend.fsutil import remove_tree
+from backend.library import Library, Song, SongNotFound
+from backend.library.peaks import build_peaks_document, compute_peaks
 
 from .device import select_device
 from .model import MODEL_NAME, load_model
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
 SAMPLE_RATE = 44100
 SHIFTS = 1
 OVERLAP = 0.25
@@ -59,11 +53,7 @@ class AudioReadError(RuntimeError):
     """No se pudo leer o convertir el archivo de audio."""
 
 
-@dataclass
-class SongResult:
-    id: str
-    path: Path
-    meta: dict[str, Any] = field(default_factory=dict)
+SongResult = Song  # compatibilidad: id, path y meta
 
 
 # --------------------------------------------------------------------------- lectura de audio
@@ -278,62 +268,44 @@ def _release_gpu(model) -> None:
     _empty_cache()
 
 
-def _write_meta(song_dir: Path, meta: dict[str, Any]) -> None:
-    tmp = song_dir / "meta.json.tmp"
-    tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, song_dir / "meta.json")
-
-
-def separate(
-    input_path: str | os.PathLike[str],
+def separate_song(
+    song_id: str,
     *,
     device: str | None = None,
     on_progress: ProgressCallback | None = None,
     cancel_event: threading.Event | None = None,
     library_dir: str | os.PathLike[str] | None = None,
-) -> SongResult:
-    """Separa ``input_path`` y guarda el resultado en ``library_dir/<id>/``.
+) -> Song:
+    """Separa una canción ya creada en la biblioteca (``pending`` o ``error``).
 
+    Estados: ``processing`` mientras trabaja, ``ready`` al terminar (pistas FLAC + ``peaks.json``)
+    o ``error`` (con ``meta["error"]``) si falla. Si se cancela, la canción se borra entera.
     ``on_progress(stage, fraction, message)`` con stage en ``loading_model``, ``separating``,
     ``saving`` y ``done``; puede llamarse desde otro hilo (latido cada ~2 s al separar).
-    Lanza ``SeparationCancelled`` si ``cancel_event`` se activa (y borra lo creado).
     """
-    source = Path(input_path)
-    if not source.is_file():
-        raise FileNotFoundError(f"No existe el archivo: {source}")
+    library = Library(library_dir)
+    song = library.get_song(song_id)
+    original = library.original_path(song)
+    if not original.is_file():
+        raise FileNotFoundError(f"Falta el archivo original de la canción {song_id}.")
     device = device or select_device()
-    library = Path(library_dir) if library_dir is not None else config.library_dir()
-
     reporter = _Reporter(on_progress, cancel_event)
     started = time.monotonic()
-    song_id = uuid.uuid4().hex
-    song_dir = library / song_id
-    stems_dir = song_dir / "stems"
-    stems_dir.mkdir(parents=True)
-
-    suffix = source.suffix.lower()
-    meta: dict[str, Any] = {
-        "schema_version": SCHEMA_VERSION,
-        "id": song_id,
-        "title": source.stem,
-        "original_filename": source.name,
-        "duration_seconds": None,
-        "sample_rate": SAMPLE_RATE,
-        "model": MODEL_NAME,
-        "device": device,
-        "fallback_from": None,
-        "elapsed_seconds": None,
-        "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "stems": [],
-        "clipped_stems": [],
-        "status": "error",
-    }
+    clipped: list[str] = []
+    fallback_from: str | None = None
+    used_device = device
 
     try:
+        reporter.check_cancel()
+        library.reset_outputs(song_id)
+        library.set_status(
+            song_id, "processing", sample_rate=SAMPLE_RATE, model=MODEL_NAME, device=device,
+            fallback_from=None, stems=[], clipped_stems=[], elapsed_seconds=None,
+        )  # fmt: skip
         reporter.emit("loading_model", 0.0, "Leyendo el audio")
-        shutil.copyfile(source, song_dir / f"original{suffix}")
-        wav = read_audio(source, cancel_event=cancel_event)
-        meta["duration_seconds"] = round(wav.shape[1] / SAMPLE_RATE, 3)
+        wav = read_audio(original, cancel_event=cancel_event)
+        duration = round(wav.shape[1] / SAMPLE_RATE, 3)
+        library.update_meta(song_id, {"duration_seconds": duration})
         reporter.emit("loading_model", 0.3, "Cargando el modelo")
         model = load_model()
         reporter.emit("loading_model", 1.0, "Modelo cargado")
@@ -355,41 +327,71 @@ def separate(
                     "Falló la separación en %s (%s); se reintenta en cpu.", device, failure
                 )
                 _release_gpu(model)
-                meta["fallback_from"] = device
-                meta["device"] = "cpu"
+                fallback_from, used_device = device, "cpu"
                 reporter.emit("separating", 0.0, f"Fallo en {device}; reintentando en CPU")
                 sources = _run_model(model, wav, "cpu", reporter)
 
-        if meta["device"] in ("cuda", "mps"):
+        if used_device in ("cuda", "mps"):
             _release_gpu(model)  # libera la caché también tras una separación correcta
         names = list(model.sources)
+        stems_dir = library.stems_dir(song_id)
+        stems_dir.mkdir(parents=True, exist_ok=True)
+        peaks: dict[str, list[float]] = {}
         for i, name in enumerate(names):
             reporter.emit("saving", i / len(names), f"Guardando {name}")
             data = sources[i].T  # (muestras, canales)
             if float(np.max(np.abs(data))) > 1.0:
                 logger.warning("La pista %s superaba [-1, 1]; se recorta.", name)
-                meta["clipped_stems"].append(name)
+                clipped.append(name)
                 data = np.clip(data, -1.0, 1.0)
             sf.write(str(stems_dir / f"{name}.flac"), data, SAMPLE_RATE, subtype="PCM_24")
-            meta["stems"].append(name)
-
-        meta["status"] = "ready"
-        meta["elapsed_seconds"] = round(time.monotonic() - started, 2)
-        reporter.emit("saving", 1.0, "Guardando metadatos")
-        _write_meta(song_dir, meta)
+            peaks[name] = compute_peaks(data, SAMPLE_RATE)
+        reporter.emit("saving", 0.98, "Guardando metadatos")
+        library.write_peaks(song_id, build_peaks_document(peaks, duration))
+        reporter.check_cancel()
+        song = library.set_status(
+            song_id, "ready", stems=names, clipped_stems=clipped, device=used_device,
+            fallback_from=fallback_from, elapsed_seconds=round(time.monotonic() - started, 2),
+        )  # fmt: skip
         reporter.emit("done", 1.0, "Listo")
-        return SongResult(id=song_id, path=song_dir, meta=meta)
+        return song
 
     except (SeparationCancelled, KeyboardInterrupt):
-        remove_tree(song_dir)
+        with contextlib.suppress(SongNotFound):
+            library.delete_song(song_id)
         raise
+    except SongNotFound:
+        raise  # la borraron mientras se separaba: no hay nada que conservar
     except BaseException as exc:
         # Error real: se conserva la carpeta con status "error" para poder mostrarlo.
-        remove_tree(stems_dir)
-        meta["status"] = "error"
-        meta["stems"] = []
-        meta["error"] = str(exc) or exc.__class__.__name__
-        meta["elapsed_seconds"] = round(time.monotonic() - started, 2)
         with contextlib.suppress(Exception):
-            _write_meta(song_dir, meta)
+            library.reset_outputs(song_id)
+            library.set_status(
+                song_id, "error", error=str(exc) or exc.__class__.__name__, stems=[],
+                device=used_device, fallback_from=fallback_from,
+                elapsed_seconds=round(time.monotonic() - started, 2),
+            )  # fmt: skip
         raise
+
+
+def separate(
+    input_path: str | os.PathLike[str],
+    *,
+    device: str | None = None,
+    on_progress: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
+    library_dir: str | os.PathLike[str] | None = None,
+) -> Song:
+    """Crea la canción en la biblioteca a partir de ``input_path`` y la separa (uso de la CLI)."""
+    source = Path(input_path)
+    if not source.is_file():
+        raise FileNotFoundError(f"No existe el archivo: {source}")
+    library = Library(library_dir)
+    song = library.create_song(source, source.name)
+    return separate_song(
+        song.id,
+        device=device,
+        on_progress=on_progress,
+        cancel_event=cancel_event,
+        library_dir=library.root,
+    )

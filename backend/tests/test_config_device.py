@@ -89,3 +89,28 @@ def test_data_dir_default(monkeypatch):
 def test_empty_override_ignored(monkeypatch, value):
     monkeypatch.setenv("JAMSPLITTER_DATA_DIR", value)
     assert "JamSplitter" in str(config.data_dir())
+
+
+def test_settings_defaults_and_roundtrip(tmp_path, monkeypatch):
+    monkeypatch.setenv(config.DATA_DIR_ENV, str(tmp_path))
+    settings = config.load_settings()
+    assert settings == config.Settings() and settings.port == 8765 and settings.host == "127.0.0.1"
+    config.save_settings(
+        config.Settings(port=9001, allow_lan=True, library_dir=str(tmp_path / "b"))
+    )
+    loaded = config.load_settings()
+    assert (
+        loaded.port == 9001 and loaded.host == "0.0.0.0" and config.library_dir() == tmp_path / "b"
+    )
+
+
+def test_settings_tolerates_garbage(tmp_path, monkeypatch):
+    monkeypatch.setenv(config.DATA_DIR_ENV, str(tmp_path))
+    (tmp_path / "settings.json").write_text("{no json", encoding="utf-8")
+    assert config.load_settings() == config.Settings()
+    (tmp_path / "settings.json").write_text(
+        '{"port": 99999, "allow_lan": "si", "library_dir": 3}', encoding="utf-8"
+    )
+    assert config.load_settings() == config.Settings()
+    (tmp_path / "settings.json").write_text('{"port": 9000, "extra": 1}', encoding="utf-8")
+    assert config.load_settings().port == 9000
