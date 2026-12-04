@@ -102,7 +102,7 @@ docs/PLAN.md
 - Una tarea del plan cada vez. No cambiar la arquitectura ni añadir dependencias fuera
   del plan sin decirlo explícitamente en la respuesta.
 - Todo el código es propio. No copiar código de otros proyectos salvo que su licencia lo
-  permita y se cite.
+  permita y se cite. No nombrar proyectos de referencia en archivos, commits ni PRs.
 - Al terminar una tarea: tests pasando y marcar la tarea como hecha en `docs/PLAN.md`,
   apuntando cualquier decisión nueva en la sección "Decisiones".
 - Comandos útiles (cuando existan):

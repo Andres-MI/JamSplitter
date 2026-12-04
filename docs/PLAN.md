@@ -124,12 +124,25 @@ Fase 8: distribución pública para todas las plataformas.
 - [ ] **6.3** Botón "Separar guitarras por lado (experimental)"; las pistas nuevas sustituyen a `guitar`. — *implementador*
 - [ ] **6.4** Revisión — *revisor*
 
-## Fase 7 — Comodidad para uso personal
+## Fase 7 — Paquete personal (sin instalar Python)
 
-- [ ] **7.1** `scripts/start.sh` / `scripts/start.ps1`: arrancan el backend y abren el
-  navegador en la app; acceso directo de escritorio en Windows y Mac. — *ayudante*
-- [ ] **7.2** Usar el PC Windows (GPU) como servidor y practicar desde el Mac, móvil o tablet
+> Objetivo: que el usuario pruebe la app con doble clic, sin instalar Python, Node ni nada.
+> Sin firma de código ni actualizaciones (eso es la fase 8).
+
+- [ ] **7.1** Backend + frontend compilado congelados con PyInstaller en una carpeta
+  autocontenida; al abrir el ejecutable arranca el servidor y abre el navegador. — *implementador*
+- [ ] **7.2** GitHub Actions que genera, a petición, dos descargas: **Windows x64 con CUDA**
+  y **macOS Intel** (runner Intel nativo de GitHub; si no está disponible, script para
+  compilarlo en el propio Mac). Se publican como artefactos/release privada. — *implementador*
+- [ ] **7.3** Modelo: descarga en el primer arranque con progreso visible (opción: incluirlo
+  en el paquete). — *implementador*
+- [ ] **7.4** Instrucciones para abrir la app sin firmar (Gatekeeper en Mac, SmartScreen en
+  Windows). — *ayudante*
+- [ ] **7.5** Usar el PC Windows (GPU) como servidor y practicar desde el Mac, móvil o tablet
   por la red local: instrucciones y comprobación. — *implementador*
+
+> Además, durante el desarrollo (desde la fase 3) se puede probar la interfaz sin instalar
+> nada, ejecutándola en la sesión de Claude Code en la nube y abriendo la vista previa.
 
 ## Fase 8 — Distribución pública (última fase)
 
