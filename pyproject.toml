@@ -30,6 +30,9 @@ include = ["backend*"]
 
 [tool.pytest.ini_options]
 testpaths = ["backend/tests"]
+markers = [
+    "slow: tests lentos (descargan el modelo y separan audio real); usar --run-slow",
+]
 
 [tool.ruff]
 line-length = 100

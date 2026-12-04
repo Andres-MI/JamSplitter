@@ -42,10 +42,10 @@ Fase 8: distribución pública para todas las plataformas.
 - [ ] **1.3** `backend/doctor.py` (diagnóstico) — *implementador*
   SO y arquitectura, Python, torch, numpy, CUDA/MPS, GPU detectada, dispositivo elegido,
   ffmpeg, modelo descargado o no, carpeta de biblioteca, memoria, e inferencia de prueba de 2 s.
-- [ ] **1.4** `backend/separation/device.py` — *implementador*
+- [x] **1.4** `backend/separation/device.py` — *implementador*
   Regla de `CLAUDE.md`. Tests con `torch` simulado: Mac Intel → cpu, Mac arm64 → mps,
   NVIDIA → cuda, sin GPU → cpu, forzado por variable.
-- [ ] **1.5** `backend/separation/` motor — *implementador*
+- [x] **1.5** `backend/separation/` motor — *implementador*
   - Lee audio con ffmpeg de `imageio-ffmpeg` → WAV temporal → `soundfile`.
   - API de Python de Demucs (`get_model`, `apply_model`), no subprocess.
   - Separación por segmentos para limitar memoria.
@@ -54,10 +54,10 @@ Fase 8: distribución pública para todas las plataformas.
   - Si falla en GPU → reintenta en CPU.
   - Guarda FLAC por pista y `meta.json` (incluye dispositivo usado y tiempo). Cancelable.
   **Hecho:** test con audio sintético corto y prueba manual con una canción real.
-- [ ] **1.6** Gestión del modelo — *implementador*
+- [x] **1.6** Gestión del modelo — *implementador*
   Descarga en el primer uso con progreso y reintentos a la carpeta `modelos/`.
   Error claro si no hay modelo y no hay red.
-- [ ] **1.7** CLI: `python -m backend.separation <archivo>` — *implementador*
+- [x] **1.7** CLI: `python -m backend.separation <archivo>` — *implementador*
 - [ ] **1.8** **Validación en hardware real** — *usuario + opus*
   Instalación, `doctor` y CLI con una canción en el **Mac Intel** y en el **Windows con NVIDIA**.
   Corregir cualquier fallo antes de la fase 2.
@@ -191,6 +191,17 @@ Fase 8: distribución pública para todas las plataformas.
 - i18n con i18next + react-i18next.
 - Linter del frontend: oxlint (el que trae la plantilla actual de Vite) en lugar de ESLint.
 - Node.js 22.12 o superior (lo exigen Vite 8 y Vitest).
+- Carpeta de datos: `platformdirs.user_data_dir("JamSplitter")`, sobrescribible con la variable
+  `JAMSPLITTER_DATA_DIR` (la CLI lo fija con `--data-dir`). Biblioteca en `biblioteca/`, pesos en `modelos/`.
+- Modelo sin red: se descarga el `.th` de `htdemucs_6s` a `modelos/` (archivo temporal + renombrado,
+  3 reintentos, SHA-256 completo fijado además del prefijo que comprueba Demucs). `load_model()` lo lee
+  con `torch.load(weights_only=False)` + `demucs.states.load_model(paquete)`, sin `get_model`/repos/torch.hub:
+  cero red y compatible con torch recientes (cuyo `weights_only=True` por defecto rompe la carga de Demucs).
+- Progreso de la separación: se sustituye temporalmente `demucs.apply.tqdm` por un envoltorio propio que
+  avanza por segmento y comprueba la cancelación (no se reimplementa el bucle de solapes de Demucs).
+  Más un latido cada 2 s que re-emite el último progreso.
+- Pistas en FLAC `PCM_24`; si una pista supera [-1, 1] se recorta y se anota en `clipped_stems` de `meta.json`.
+- Si la separación falla, se conserva la carpeta con `status: "error"` y `error`; si se cancela, se borra.
 
 ## Prompts para cada fase (sesión principal)
 
