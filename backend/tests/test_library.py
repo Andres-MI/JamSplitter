@@ -204,3 +204,59 @@ def test_peaks_values_and_length():
     sig = np.linspace(-1, 1, rate, dtype=np.float32)
     assert compute_peaks(sig, rate)[0] == pytest.approx(-1.0, abs=1e-3)
     assert all(round(v, 3) == v for v in compute_peaks(sig, rate))
+
+
+def test_list_skips_folders_without_meta_quietly(lib, caplog):
+    import logging
+
+    (lib.root / ("f" * 32)).mkdir(parents=True)
+    with caplog.at_level(logging.WARNING, logger="backend.library.store"):
+        assert lib.list_songs() == []
+    assert not [r for r in caplog.records if r.name == "backend.library.store"]
+
+
+def test_delete_failure_moves_to_trash_and_purge_cleans(lib, monkeypatch):
+    from backend.library import store
+
+    song = lib.create_song(io.BytesIO(b"x"), "a.wav")
+    other = lib.create_song(io.BytesIO(b"x"), "b.wav")
+    real = store.remove_tree
+    monkeypatch.setattr(store, "remove_tree", lambda path, **kw: False)  # «archivo abierto»
+    lib.delete_song(song.id)
+    assert not lib.song_dir(song.id).exists()
+    assert [s.id for s in lib.list_songs()] == [other.id]  # ya no aparece
+    with pytest.raises(SongNotFound):
+        lib.get_song(song.id)
+    trash = [p for p in lib.root.iterdir() if p.name.startswith(".trash-")]
+    assert len(trash) == 1 and song.id in trash[0].name and (trash[0] / "meta.json").exists()
+    assert lib.purge_trash() == 1  # sigue bloqueada
+    monkeypatch.setattr(store, "remove_tree", real)  # ya no está abierta
+    assert lib.purge_trash() == 0
+    assert not [p for p in lib.root.iterdir() if p.name.startswith(".trash-")]
+
+
+def test_delete_fails_loudly_if_not_even_rename_works(lib, monkeypatch):
+    from backend.library import LibraryError, store
+
+    song = lib.create_song(io.BytesIO(b"x"), "a.wav")
+    monkeypatch.setattr(store, "remove_tree", lambda path, **kw: False)
+
+    def denied(*a, **k):
+        raise PermissionError("denegado")
+
+    monkeypatch.setattr(store.os, "replace", denied)
+    with pytest.raises(LibraryError):
+        lib.delete_song(song.id)
+    assert lib.get_song(song.id).id == song.id
+
+
+def test_app_start_purges_trash(data_dir, fake_separation):
+    from backend import config
+    from backend.api import create_app
+
+    root = config.library_dir(config.Settings())
+    trash = root / ".trash-abc-1"
+    trash.mkdir(parents=True)
+    (trash / "x.flac").write_bytes(b"x")
+    create_app(config.Settings()).state.jobs.shutdown()
+    assert not trash.exists()

@@ -26,6 +26,7 @@ import io
 import numpy as np
 import soundfile as sf
 
+LOCAL = "http://127.0.0.1"  # base_url de TestClient: «testserver» no pasa la validación de Host
 SOURCES = ["drums", "bass", "other", "vocals", "guitar", "piano"]
 
 

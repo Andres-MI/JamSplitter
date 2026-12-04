@@ -41,12 +41,13 @@ SAMPLE_RATE = 44100
 SHIFTS = 1
 OVERLAP = 0.25
 HEARTBEAT_SECONDS = 2.0
+INTERRUPTED_MESSAGE = "Interrumpida al cerrar la app"
 
 ProgressCallback = Callable[[str, float, str], None]
 
 
 class SeparationCancelled(Exception):
-    """La separación se canceló a petición del usuario."""
+    """La separación se canceló a petición del usuario (o por el cierre de la app)."""
 
 
 class AudioReadError(RuntimeError):
@@ -358,7 +359,13 @@ def separate_song(
 
     except (SeparationCancelled, KeyboardInterrupt):
         with contextlib.suppress(SongNotFound):
-            library.delete_song(song_id)
+            if getattr(cancel_event, "interrupted", False):
+                # Cierre de la app, no cancelación del usuario: se conserva (reintentable).
+                with contextlib.suppress(Exception):
+                    library.reset_outputs(song_id)
+                    library.set_status(song_id, "error", error=INTERRUPTED_MESSAGE, stems=[])
+            else:
+                library.delete_song(song_id)
         raise
     except SongNotFound:
         raise  # la borraron mientras se separaba: no hay nada que conservar

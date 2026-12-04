@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -38,6 +39,7 @@ logger = logging.getLogger(__name__)
 SCHEMA_VERSION = 1
 STATUSES = ("pending", "processing", "ready", "error")
 ID_RE = re.compile(r"^[0-9a-f]{32}$")
+TRASH_PREFIX = ".trash-"
 _COPY_CHUNK = 1 << 20
 _EXT_RE = re.compile(r"^\.[a-z0-9]{1,8}$")
 _STEM_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -224,6 +226,10 @@ class Library:
         for entry in entries:
             if not entry.is_dir() or not ID_RE.fullmatch(entry.name):
                 continue
+            if not (entry / "meta.json").exists():
+                # Carpeta a medio crear o a medio borrar: no es una canción.
+                logger.debug("Carpeta sin meta.json, no se lista: %s", entry.name)
+                continue
             try:
                 songs.append(self.get_song(entry.name))
             except LibraryError as exc:
@@ -328,12 +334,30 @@ class Library:
         return self.update_meta(song_id, changes)
 
     def delete_song(self, song_id: str) -> None:
+        """Borra la canción. Si algo no se puede borrar (archivo abierto en Windows), la carpeta
+        se renombra a ``.trash-<id>-<marca>`` para que desaparezca ya de la biblioteca; se vacía
+        al arrancar (``purge_trash``). Lanza ``LibraryError`` si ni eso es posible."""
         validate_id(song_id)
         with self.lock(song_id):
             song_dir = self.root / song_id
             if not song_dir.exists():
                 raise SongNotFound("La canción no existe.")
-            remove_tree(song_dir)
+            if remove_tree(song_dir):
+                return
+            trash = self.root / f"{TRASH_PREFIX}{song_id}-{time.time_ns()}"
+            try:
+                os.replace(song_dir, trash)
+            except OSError as exc:
+                raise LibraryError(f"No se pudo borrar la canción: {exc}") from exc
+            logger.warning("No se pudo borrar %s del todo; queda en la papelera.", song_id)
+
+    def purge_trash(self) -> int:
+        """Intenta vaciar la papelera (``.trash-*``). Devuelve cuántas carpetas quedan."""
+        try:
+            entries = [e for e in self.root.iterdir() if e.name.startswith(TRASH_PREFIX)]
+        except OSError:
+            return 0
+        return sum(0 if remove_tree(e, retries=1, delay=0.1) else 1 for e in entries)
 
     def write_peaks(self, song_id: str, peaks: dict[str, Any]) -> None:
         with self.lock(song_id):
@@ -344,7 +368,8 @@ class Library:
     def reset_outputs(self, song_id: str) -> None:
         """Borra pistas y picos (antes de volver a separar)."""
         with self.lock(song_id):
-            remove_tree(self.stems_dir(song_id))
+            if not remove_tree(self.stems_dir(song_id)):
+                logger.warning("No se pudieron borrar las pistas antiguas de %s.", song_id)
             self.peaks_path(song_id).unlink(missing_ok=True)
 
 

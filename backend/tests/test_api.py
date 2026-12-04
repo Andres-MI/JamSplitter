@@ -4,7 +4,7 @@ import threading
 
 import pytest
 import soundfile as sf
-from conftest import SOURCES, wav_bytes
+from conftest import LOCAL, SOURCES, wav_bytes
 from fastapi.testclient import TestClient
 
 from backend import config
@@ -21,7 +21,7 @@ def make_client(data_dir, fake_separation):
     created = []
 
     def make(settings=None, **kw):
-        client = TestClient(create_app(settings or config.Settings(), **kw))
+        client = TestClient(create_app(settings or config.Settings(), **kw), base_url=LOCAL)
         created.append(client)
         return client
 
@@ -248,7 +248,8 @@ def test_stems_full_and_ranges(client):
     url = f"/api/songs/{song_id}/stems/bass"
     full = client.get(url)
     assert full.status_code == 200 and full.headers["content-type"] == "audio/flac"
-    assert full.headers["accept-ranges"] == "bytes" and "max-age" in full.headers["cache-control"]
+    assert full.headers["accept-ranges"] == "bytes" and full.headers["cache-control"] == "no-cache"
+    assert full.headers["etag"] and full.headers["last-modified"]
     data = full.content
     assert data[:4] == b"fLaC" and len(data) > 1000
     assert sf.info(io.BytesIO(data)).samplerate == 44100
@@ -270,6 +271,116 @@ def test_stems_full_and_ranges(client):
     assert bad.status_code == 416 and bad.headers["content-range"] == f"bytes */{len(data)}"
     head = client.head(url)
     assert head.status_code == 200 and head.headers["content-length"] == str(len(data))
+    # revalidación condicional: 304 sin cuerpo
+    cond = client.get(url, headers={"If-None-Match": full.headers["etag"]})
+    assert cond.status_code == 304 and not cond.content
+    since = client.get(url, headers={"If-Modified-Since": full.headers["last-modified"]})
+    assert since.status_code == 304
+    stale = client.get(url, headers={"If-None-Match": '"otro"'})
+    assert stale.status_code == 200 and stale.content == data
+
+
+@pytest.mark.parametrize("rng", ["bytes=4-2", "bytes=abc", "bytes=-", "bytes=-0", "items=0-1"])
+def test_malformed_ranges_are_416(client, rng):
+    song_id = upload_ready(client)
+    url = f"/api/songs/{song_id}/stems/bass"
+    size = len(client.get(url).content)
+    resp = client.get(url, headers={"Range": rng})
+    assert resp.status_code == 416 and resp.headers["content-range"] == f"bytes */{size}"
+
+
+def test_peaks_no_cache(client):
+    song_id = upload_ready(client)
+    assert client.get(f"/api/songs/{song_id}/peaks").headers["cache-control"] == "no-cache"
+
+
+def test_retry_concurrent_submit_is_409(client, monkeypatch):
+    song_id = upload_ready(client)
+    client.app.state.library.set_status(song_id, "error", error="x")
+
+    def busy(*a, **k):
+        raise ValueError("La canción ya tiene un trabajo activo.")
+
+    monkeypatch.setattr(client.app.state.jobs, "submit", busy)
+    resp = client.post(f"/api/songs/{song_id}/retry")
+    assert resp.status_code == 409 and "trabajo activo" in resp.json()["detail"]
+
+
+# ---------------------------------------------------------------- seguridad local
+
+
+def test_testserver_host_is_rejected_and_local_hosts_pass(make_client, data_dir):
+    client = make_client()
+    for host in ("127.0.0.1:8765", "localhost", "LOCALHOST:1234", "[::1]:8765"):
+        assert client.get("/api/system", headers={"Host": host}).status_code == 200, host
+    for host in ("evil.example.com", "evil.example.com:8765", "192.168.1.5:8765", "testserver"):
+        resp = client.get("/api/system", headers={"Host": host})
+        assert resp.status_code == 400, host
+
+
+def test_lan_hosts_only_when_allowed(make_client, data_dir):
+    import socket
+
+    closed = make_client()
+    assert closed.get("/api/system", headers={"Host": "192.168.1.5:8765"}).status_code == 400
+    lan = make_client(config.Settings(allow_lan=True))
+    for host in ("192.168.1.5:8765", "10.0.0.2", "172.16.4.4:80", socket.gethostname().lower()):
+        assert lan.get("/api/system", headers={"Host": host}).status_code == 200, host
+    for host in ("8.8.8.8:8765", "evil.example.com"):
+        assert lan.get("/api/system", headers={"Host": host}).status_code == 400, host
+
+
+def test_origin_checked_on_mutating_methods(client, data_dir):
+    body = {"favorite": True}
+    song_id = upload_ready(client)
+    url = f"/api/songs/{song_id}"
+    ok = ["http://127.0.0.1", "http://localhost:5173", "http://127.0.0.1:5173"]
+    for origin in ok:
+        assert client.patch(url, json=body, headers={"Origin": origin}).status_code == 200, origin
+    assert client.patch(url, json=body).status_code == 200  # sin Origin (curl, scripts)
+    for origin in ("http://evil.example.com", "http://localhost:9999", "null"):
+        resp = client.patch(url, json=body, headers={"Origin": origin})
+        assert resp.status_code == 403, origin
+        assert client.post(f"{url}/analyze", headers={"Origin": origin}).status_code == 403
+        assert client.delete(url, headers={"Origin": origin}).status_code == 403
+        # los GET no se bloquean por Origin
+        assert client.get(url, headers={"Origin": origin}).status_code == 200
+    assert client.get(url).status_code == 200  # la canción sigue ahí
+
+
+def test_same_host_origin_allowed_on_lan(make_client, data_dir):
+    lan = make_client(config.Settings(allow_lan=True))
+    resp = lan.put(
+        "/api/settings",
+        json={"allow_lan": True},
+        headers={"Host": "192.168.1.5:8765", "Origin": "http://192.168.1.5:8765"},
+    )
+    assert resp.status_code == 200
+
+
+def test_upload_size_limit(make_client, data_dir):
+    client = make_client(max_upload_bytes=50_000)
+    resp = upload(client, data=wav_bytes(1.0))  # ~350 kB
+    assert resp.status_code == 413 and "límite" in resp.json()["detail"]
+    assert client.get("/api/songs").json() == []  # no se creó nada
+
+    def chunks():  # sin Content-Length (chunked): se corta al pasarse
+        yield b'--zzz\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\n\r\n'
+        for _ in range(100):
+            yield b"x" * 10_000
+
+    resp = client.post(
+        "/api/songs",
+        content=chunks(),
+        headers={"Content-Type": "multipart/form-data; boundary=zzz"},
+    )
+    assert resp.status_code == 413
+    assert upload(client, data=b"RIFF" + b"\0" * 100).status_code in (201, 422)  # pequeño: pasa
+
+
+def test_upload_limit_from_env(monkeypatch, make_client, data_dir):
+    monkeypatch.setenv("JAMSPLITTER_MAX_UPLOAD_MB", "0.01")
+    assert upload(make_client()).status_code == 413
 
 
 def test_stems_errors_and_traversal(client, data_dir):

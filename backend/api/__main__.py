@@ -29,6 +29,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--port", type=int, help="Puerto (por defecto el de settings.json, 8765)")
     parser.add_argument("--lan", action="store_true", help="Permitir acceso desde la red local")
+    parser.add_argument(
+        "--no-warmup", action="store_true", help="No precalentar el análisis de tempo al arrancar"
+    )
     parser.add_argument("--data-dir", help="Carpeta de datos (por defecto, la del usuario)")
     args = parser.parse_args(argv)
     if args.data_dir:
@@ -53,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     import uvicorn
 
     from backend.analysis import DEFAULT_POST_PROCESSES
+    from backend.analysis.warmup import start_warm_up
 
     from .app import create_app
 
@@ -63,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
         lan = _lan_address()
         if lan:
             print(f"Desde la red local: http://{lan}:{settings.port}", flush=True)
+    if not args.no_warmup:
+        start_warm_up()  # hilo de fondo: no retrasa el arranque ni la cola
     try:
         uvicorn.run(app, host=settings.host, port=settings.port, workers=1, log_level="warning")
     except KeyboardInterrupt:

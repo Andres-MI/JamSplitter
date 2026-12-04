@@ -6,27 +6,30 @@ import contextlib
 import inspect
 import json
 import logging
+import re
 from contextlib import asynccontextmanager
+from email.utils import parsedate_to_datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend import __version__, config
 from backend.library import CorruptSong, Library, LibraryError, SongNotFound
+from backend.separation.engine import INTERRUPTED_MESSAGE
 
 from .jobs import JobManager, PostProcess, Runner
+from .security import LocalSecurityMiddleware, max_upload_bytes_from_env
 
 logger = logging.getLogger(__name__)
 
 AUDIO_EXTENSIONS = (".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".opus", ".aiff")
 DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
-INTERRUPTED_MESSAGE = "Interrumpida al cerrar la app"
 MAX_MIXER_STATE_BYTES = 256 * 1024
 REPO_FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
@@ -51,6 +54,59 @@ def _error(status: int, message: str, **extra: Any) -> JSONResponse:
     return JSONResponse({"detail": message, **extra}, status_code=status)
 
 
+_RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+
+
+def _bad_range(header: str | None, size: int) -> JSONResponse | None:
+    """416 si ``Range`` (un solo intervalo) es incorrecto o queda fuera del archivo; ``None`` si
+    es válido o si hay varios intervalos (de eso se encarga Starlette)."""
+    if header is None or "," in header:
+        return None
+    match = _RANGE_RE.fullmatch(header.strip())
+    ok = False
+    if match:
+        first, last = match.groups()
+        if first and last:
+            ok = int(first) <= int(last) and int(first) < size
+        elif first:
+            ok = int(first) < size
+        elif last:
+            ok = int(last) > 0
+    if ok:
+        return None
+    response = _error(416, "Rango no satisfactorio.")
+    response.headers["Content-Range"] = f"bytes */{size}"
+    return response
+
+
+def _revalidated_file(request: Request, path: Path, media_type: str):
+    """Archivo con ``Cache-Control: no-cache`` (el navegador lo guarda pero lo revalida siempre)
+    y validación condicional: ``If-None-Match`` / ``If-Modified-Since`` -> 304 sin cuerpo."""
+    response = FileResponse(
+        path, media_type=media_type, headers={"Cache-Control": "no-cache"}, stat_result=path.stat()
+    )
+    etag, modified = response.headers["etag"], response.headers["last-modified"]
+    none_match = request.headers.get("if-none-match")
+    if none_match is not None:
+        fresh = none_match.strip() == "*" or etag in [
+            t.strip().removeprefix("W/") for t in none_match.split(",")
+        ]
+    else:
+        since = request.headers.get("if-modified-since")
+        try:
+            fresh = since is not None and parsedate_to_datetime(since) >= parsedate_to_datetime(
+                modified
+            )
+        except (TypeError, ValueError):
+            fresh = False
+    if fresh:
+        return Response(
+            status_code=304,
+            headers={"ETag": etag, "Last-Modified": modified, "Cache-Control": "no-cache"},
+        )
+    return response
+
+
 def recover_interrupted(library: Library) -> int:
     """Canciones que quedaron en pending/processing de una ejecución anterior -> error."""
     count = 0
@@ -68,12 +124,17 @@ def create_app(
     runner: Runner | None = None,
     post_processes: list[PostProcess] | None = None,
     frontend_dist: str | Path | None = None,
+    max_upload_bytes: int | None = None,
 ) -> FastAPI:
-    """Crea la app. ``runner`` y ``post_processes`` se inyectan en tests o para el análisis."""
+    """Crea la app. ``runner`` y ``post_processes`` se inyectan en tests o para el análisis.
+
+    ``max_upload_bytes``: tamaño máximo de una petición (por defecto 500 MB, o el valor de
+    ``JAMSPLITTER_MAX_UPLOAD_MB``)."""
     settings = settings or config.load_settings()
     library = Library(config.library_dir(settings))
     jobs = JobManager(library, runner=runner, post_processes=post_processes or [])
     recover_interrupted(library)
+    library.purge_trash()  # restos de borrados que fallaron (archivos abiertos en Windows)
     running = settings.to_dict()  # valores con los que arrancó el servidor
     cache: dict[str, Any] = {}
 
@@ -99,6 +160,14 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
         expose_headers=["Content-Range", "Accept-Ranges", "Content-Length"],
+    )
+    # Añadido el último = el más externo: valida Host/Origin/tamaño antes que nada.
+    app.add_middleware(
+        LocalSecurityMiddleware,
+        allow_lan=settings.allow_lan,
+        max_body_bytes=max_upload_bytes
+        if max_upload_bytes is not None
+        else max_upload_bytes_from_env(),
     )
 
     # ------------------------------------------------------------------ errores en español
@@ -132,6 +201,10 @@ def create_app(
     @app.exception_handler(SongNotFound)
     async def not_found(request: Request, exc: SongNotFound):
         return _error(404, "La canción no existe.")
+
+    @app.exception_handler(LibraryError)
+    async def library_error(request: Request, exc: LibraryError):
+        return _error(500, str(exc) or "Error en la biblioteca.")
 
     @app.exception_handler(CorruptSong)
     async def corrupt(request: Request, exc: CorruptSong):
@@ -211,7 +284,10 @@ def create_app(
                 409, "Falta el archivo original; borra la canción y súbela de nuevo."
             )
         song = library.set_status(song_id, "pending")
-        job = jobs.submit(song_id)
+        try:
+            job = jobs.submit(song_id)
+        except ValueError as exc:  # otro reintento/análisis se coló entre medias
+            raise HTTPException(409, str(exc)) from exc
         return {"song": song_json(song), "job": jobs.get(job.id)}
 
     @api.post("/songs/{song_id}/analyze", status_code=202)
@@ -226,28 +302,26 @@ def create_app(
         return {"song": song_json(song), "job": jobs.get(job.id)}
 
     @api.api_route("/songs/{song_id}/stems/{name}", methods=["GET", "HEAD"])
-    def get_stem(song_id: str, name: str):
+    def get_stem(song_id: str, name: str, request: Request):
         song = library.get_song(song_id)
         path = library.stem_path(song, name)
         if path is None:
             raise HTTPException(404, "La pista no existe.")
-        # FileResponse (Starlette) admite «Range» (206 + Content-Range) y envía ETag. Las pistas
-        # solo cambian si se vuelve a separar, así que se permite caché privada corta.
-        return FileResponse(
-            path,
-            media_type="audio/flac",
-            headers={"Cache-Control": "private, max-age=300"},
-        )
+        bad_range = _bad_range(request.headers.get("range"), path.stat().st_size)
+        if bad_range is not None:
+            return bad_range
+        # FileResponse (Starlette) admite «Range» (206 + Content-Range) y envía ETag y
+        # Last-Modified. «no-cache» = el navegador puede guardarla pero la revalida siempre
+        # (304 barato): si la canción se vuelve a separar, nunca se sirve una pista vieja.
+        return _revalidated_file(request, path, "audio/flac")
 
     @api.get("/songs/{song_id}/peaks")
-    def get_peaks(song_id: str):
+    def get_peaks(song_id: str, request: Request):
         library.get_song(song_id)
         path = library.peaks_path(song_id)
         if not path.is_file():
             raise HTTPException(404, "La canción todavía no tiene picos.")
-        return FileResponse(
-            path, media_type="application/json", headers={"Cache-Control": "private, max-age=300"}
-        )
+        return _revalidated_file(request, path, "application/json")
 
     # ------------------------------------------------------------------ trabajos
 

@@ -81,7 +81,7 @@ Fase 8: distribución pública para todas las plataformas.
 - [x] **2.4** Configuración: puerto, carpeta de biblioteca, y "permitir acceso desde la red
   local" (desactivado por defecto). — *implementador*
 - [x] **2.5** Tests de API con `TestClient` y separación simulada. — *ayudante*
-- [ ] **2.6** Revisión de fase — *revisor*
+- [x] **2.6** Revisión de fase — *revisor*
 
 ## Fase 3 — Reproductor multipista
 
@@ -96,7 +96,7 @@ Fase 8: distribución pública para todas las plataformas.
   favorita, borrar. — *implementador*
 - [x] **3.3** UI del mezclador: fila por pista (nombre, color, mute, solo, volumen), forma de
   onda, cursor, clic para saltar. Diseño adaptable (también usable desde tablet). — *implementador*
-- [ ] **3.4** Revisión de fase — *revisor*, foco en sincronía y memoria.
+- [x] **3.4** Revisión de fase — *revisor*, foco en sincronía y memoria.
 
 ## Fase 4 — Herramientas de práctica
 
@@ -231,6 +231,20 @@ Fase 8: distribución pública para todas las plataformas.
   de `GET /api/jobs` y `GET /api/songs` cada 500 ms solo mientras haya trabajos activos.
 - Mezclador: cursor y tiempo actualizados en un único bucle de `requestAnimationFrame` (variable CSS),
   sin estado de React por fotograma.
+
+- Seguridad local: la API valida `Host` (anti DNS rebinding) y exige que `Origin` sea del mismo host
+  o de Vite (5173) en POST/PUT/PATCH/DELETE. Límite de subida 500 MB (`JAMSPLITTER_MAX_UPLOAD_MB`).
+- Cerrar la app con una separación en curso deja la canción en `error` ("Interrumpida al cerrar la
+  app", reintentable), no la borra. El trabajador de la cola sobrevive a cualquier excepción.
+- Borrado robusto: `remove_tree` reintenta; si no puede, la carpeta pasa a `.trash-*` dentro de la
+  biblioteca y se vacía al arrancar.
+- Pistas y picos con `Cache-Control: no-cache` y revalidación (304). Rangos inválidos → 416.
+- La JIT de numba se precalienta en segundo plano al arrancar (primer análisis: 19 s → 0,15 s).
+- Motor de audio: fundidos por sesión (sin clic al saltar), `play()` protegido ante dobles llamadas,
+  carga de pistas de dos en dos y AudioContext a 44,1 kHz.
+- Interfaz: deslizador de posición con un solo salto al soltar; Espacio ignorado sobre controles;
+  sondeo encadenado con descarte de respuestas obsoletas y backoff hasta 10 s con aviso de conexión.
+- Pendiente de probar en un Safari real: `decodeAudioData` de FLAC de 24 bits.
 
 ## Prompts para cada fase (sesión principal)
 

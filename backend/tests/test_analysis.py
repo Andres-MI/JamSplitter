@@ -4,7 +4,7 @@ import threading
 import numpy as np
 import pytest
 import soundfile as sf
-from conftest import SOURCES
+from conftest import LOCAL, SOURCES
 from fastapi.testclient import TestClient
 
 from backend import config
@@ -167,7 +167,7 @@ def make_client(data_dir, fake_separation):
     created = []
 
     def make(**kw):
-        client = TestClient(create_app(config.Settings(), **kw))
+        client = TestClient(create_app(config.Settings(), **kw), base_url=LOCAL)
         created.append(client)
         return client
 
