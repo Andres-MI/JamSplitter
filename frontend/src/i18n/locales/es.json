@@ -2,5 +2,81 @@
   "app": {
     "title": "JamSplitter",
     "subtitle": "Separa una canción en pistas y practica tocando por encima"
+  },
+  "common": {
+    "cancel": "Cancelar",
+    "loading": "Cargando…",
+    "back": "Volver a la biblioteca",
+    "retry": "Reintentar"
+  },
+  "system": {
+    "gpu": "Separando con GPU",
+    "cpu": "Separando con CPU",
+    "unknown": "Dispositivo desconocido"
+  },
+  "library": {
+    "title": "Biblioteca",
+    "empty": "Todavía no hay canciones. Arrastra un archivo de audio aquí para empezar.",
+    "dropTitle": "Arrastra aquí una canción",
+    "dropHint": "Formatos admitidos: {{formats}}",
+    "chooseFile": "Elegir archivo",
+    "dropActive": "Suelta para subir",
+    "uploading": "Subiendo…",
+    "loadError": "No se pudo cargar la biblioteca: {{message}}",
+    "uploadError": "No se pudo subir «{{name}}»: {{message}}",
+    "actionError": "No se pudo completar la acción: {{message}}",
+    "unsupported": "«{{name}}» no tiene un formato de audio admitido.",
+    "bpm": "{{bpm}} BPM",
+    "open": "Abrir {{title}}",
+    "favorite": "Marcar como favorita",
+    "unfavorite": "Quitar de favoritas",
+    "rename": "Renombrar",
+    "renameField": "Nuevo título",
+    "save": "Guardar",
+    "delete": "Borrar",
+    "confirmDelete": "¿Borrar «{{title}}» y sus pistas?",
+    "confirmYes": "Sí, borrar",
+    "confirmNo": "No",
+    "cancelJob": "Cancelar separación",
+    "errorPrefix": "Error: {{message}}",
+    "queuePosition": "En cola (posición {{n}})"
+  },
+  "status": {
+    "pending": "En cola",
+    "processing": "Separando",
+    "ready": "Lista",
+    "error": "Con error"
+  },
+  "stage": {
+    "queued": "En cola",
+    "loading_model": "Cargando el modelo",
+    "separating": "Separando pistas",
+    "saving": "Guardando pistas",
+    "analyzing": "Analizando",
+    "done": "Terminado"
+  },
+  "mixer": {
+    "loading": "Cargando pistas… {{percent}} %",
+    "loadError": "No se pudo abrir la canción: {{message}}",
+    "play": "Reproducir",
+    "pause": "Pausar",
+    "position": "Posición de reproducción",
+    "mute": "Silenciar {{track}}",
+    "solo": "Solo {{track}}",
+    "volume": "Volumen de {{track}}",
+    "waveform": "Forma de onda de {{track}}; pulsa para saltar",
+    "tracks": "Pistas",
+    "notReady": "Esta canción todavía no está separada."
+  },
+  "tracks": {
+    "bass": "Bajo",
+    "guitar": "Guitarra",
+    "guitar_L": "Guitarra izquierda",
+    "guitar_C": "Guitarra centro",
+    "guitar_R": "Guitarra derecha",
+    "drums": "Batería",
+    "vocals": "Voz",
+    "piano": "Piano",
+    "other": "Otros"
   }
 }
