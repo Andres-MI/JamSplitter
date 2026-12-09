@@ -96,11 +96,12 @@ def anonymize(
     if username is None:
         username = os.environ.get("USERNAME") or os.environ.get("USER") or ""
     if len(username) >= 3:
-        out = (
-            _replace_ci(out, username, "<usuario>")
-            if windows
-            else out.replace(username, "<usuario>")
+        # Solo como palabra completa: no dentro de otra (p. ej. «pytest-of-runner»,
+        # «banana» con el usuario «ana»).
+        pattern = re.compile(
+            rf"(?<![\w.-]){re.escape(username)}(?![\w.-])", re.IGNORECASE if windows else 0
         )
+        out = pattern.sub("<usuario>", out)
     return out
 
 

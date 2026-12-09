@@ -8,14 +8,51 @@ import stat
 import time
 from pathlib import Path
 
+_DIR_MODE = stat.S_IRWXU
+_FILE_MODE = stat.S_IREAD | stat.S_IWRITE
 
-def _on_error(func, path, exc_info) -> None:
-    """Quita el atributo de solo lectura (Windows) y reintenta; si no se puede, ignora."""
+
+def _chmod_quiet(path: str | os.PathLike[str], mode: int) -> None:
     try:
-        os.chmod(path, stat.S_IWRITE)
-        func(path)
+        os.chmod(path, mode)
     except OSError:
         pass
+
+
+def _make_writable(root: Path) -> None:
+    """Da permisos de lectura/escritura (y de paso en carpetas) a todo el árbol.
+
+    Hace falta en carpetas sin escritura (no se puede borrar lo que contienen) y en archivos
+    de solo lectura (Windows no deja borrarlos). Se cambia el permiso de cada carpeta antes
+    de entrar en ella, para poder listarla.
+    """
+    if root.is_symlink() or not root.is_dir():
+        _chmod_quiet(root, _FILE_MODE)
+        return
+    _chmod_quiet(root, _DIR_MODE)
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in dirnames:
+            child = os.path.join(dirpath, name)
+            if not os.path.islink(child):
+                _chmod_quiet(child, _DIR_MODE)
+        for name in filenames:
+            _chmod_quiet(os.path.join(dirpath, name), _FILE_MODE)
+
+
+def _on_error(func, path, exc_info) -> None:
+    """Desbloquea la entrada y su carpeta y reintenta el borrado; si no se puede, ignora.
+
+    Solo se reintentan las operaciones de borrado: ``rmtree`` también informa de fallos de
+    ``os.open``/``os.scandir``/``os.lstat``, que necesitan otros argumentos; esos casos los
+    resuelve el siguiente intento de ``remove_tree`` tras ``_make_writable``.
+    """
+    _chmod_quiet(os.path.dirname(os.fspath(path)) or ".", _DIR_MODE)
+    _chmod_quiet(path, _DIR_MODE if os.path.isdir(path) else _FILE_MODE)
+    if func in (os.unlink, os.remove, os.rmdir):
+        try:
+            func(path)
+        except OSError:
+            pass
 
 
 def remove_tree(path: str | os.PathLike[str], *, retries: int = 5, delay: float = 0.2) -> bool:
@@ -31,6 +68,8 @@ def remove_tree(path: str | os.PathLike[str], *, retries: int = 5, delay: float 
     target = Path(path)
     for attempt in range(max(1, retries) + 1):
         try:
+            if attempt > 0 or not os.access(target, os.W_OK):
+                _make_writable(target)
             shutil.rmtree(target, onerror=_on_error)
         except OSError:
             pass

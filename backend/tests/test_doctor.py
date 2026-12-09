@@ -191,3 +191,13 @@ def test_main_reconfigures_streams(monkeypatch, capsys):
     monkeypatch.setattr(doctor.sys, "stderr", Stream())
     doctor.main(["--no-test"])
     assert calls == [{"errors": "replace"}] * 2
+
+
+def test_anonymize_username_only_as_whole_word():
+    from backend.doctor import anonymize
+
+    text = "/tmp/pytest-of-runner/x banana runner C:\\Users\\runner\\y"
+    out = anonymize(text, home="/nohome", username="runner", windows=False)
+    assert "pytest-of-runner" in out
+    assert out.count("<usuario>") == 2
+    assert anonymize("banana", home="/nohome", username="ana", windows=False) == "banana"

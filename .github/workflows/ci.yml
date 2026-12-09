@@ -57,6 +57,11 @@ jobs:
 
       - uses: astral-sh/setup-uv@v5
 
+      # uv pip necesita un entorno virtual aunque sea un dry-run.
+      - name: Crear entorno virtual
+        run: uv venv --python 3.11
+
+      # demucs 4.0.1 solo se publica como código fuente (Python puro): es la única excepción.
       # Cada lock debe resolverse con solo ruedas binarias para su plataforma destino
       # (detecta pines sin rueda en macOS Intel o Windows). Es un dry-run: no instala nada.
       - name: Comprobar los cuatro locks
@@ -65,7 +70,7 @@ jobs:
           PYPI=https://pypi.org/simple
           T=https://download.pytorch.org/whl
           check() {
-            uv pip install --dry-run --only-binary :all: --python-version 3.11 \
+            uv pip install --dry-run --only-binary :all: --no-binary demucs --python-version 3.11 \
               --python-platform "$1" -r "$2" "${@:3}"
           }
           check x86_64-apple-darwin backend/locks/macos-x86_64.txt

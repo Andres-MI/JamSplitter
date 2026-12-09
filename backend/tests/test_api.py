@@ -420,7 +420,9 @@ def test_system_and_json_errors(client, data_dir):
     body = resp.json()
     assert body["device"] == "cpu" and isinstance(body["model_ready"], bool)
     assert body["queued_jobs"] == 0 and body["version"]
-    assert str(data_dir) in body["library_dir"] or body["library_dir"].startswith("~")
+    from backend.doctor import anonymize
+
+    assert body["library_dir"] == anonymize(data_dir / "biblioteca")
     miss = client.get("/api/songs/" + "0" * 32)
     assert miss.status_code == 404 and miss.json() == {"detail": "La canción no existe."}
     unknown = client.get("/api/nada")

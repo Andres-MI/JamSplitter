@@ -37,10 +37,16 @@ generar "$LOCKS/windows-x86_64-cuda.txt" "$LOCKS/constraints/torch-2.11.txt" x86
 
 # Comprobación: cada lock debe resolverse con SOLO ruedas binarias para su plataforma destino
 # (evita pines sin rueda, p. ej. versiones sin build para macOS Intel). Falla si alguna no resuelve.
+# demucs 4.0.1 solo se publica como código fuente (Python puro): es la única excepción.
+# uv pip necesita un entorno virtual aunque sea un dry-run: se usa uno temporal.
+VERIFY_VENV="$(mktemp -d)"
+trap 'rm -rf "$VERIFY_VENV"' EXIT
+uv venv --quiet --python 3.11 "$VERIFY_VENV"
+
 verificar() {
   local lock="$1" platform="$2" index="$3"
-  local cmd=(uv pip install --dry-run --only-binary :all: --python-platform "$platform"
-             --python-version 3.11 -r "$lock" --quiet)
+  local cmd=(uv pip install --dry-run --only-binary :all: --no-binary demucs --python-platform "$platform"
+             --python-version 3.11 --python "$VERIFY_VENV/bin/python" -r "$lock" --quiet)
   if [ -n "$index" ]; then
     cmd+=(--index-url "$index" --extra-index-url "$PYPI" --index-strategy unsafe-best-match)
   fi
