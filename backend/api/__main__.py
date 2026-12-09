@@ -9,7 +9,12 @@ import os
 import socket
 import sys
 
+import uvicorn.config
+
 from backend import config
+
+# Mismo registro de uvicorn que ``uvicorn.run`` usa por defecto.
+_DEFAULT_LOG_CONFIG = uvicorn.config.LOGGING_CONFIG
 
 
 def _lan_address() -> str | None:
@@ -53,15 +58,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error: no se puede usar el puerto {settings.port}: {exc}", file=sys.stderr)
             return 1
 
-    import uvicorn
-
-    from backend.analysis import DEFAULT_POST_PROCESSES
     from backend.analysis.warmup import start_warm_up
 
-    from .app import create_app
+    from .server import build_server
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-    app = create_app(settings, post_processes=list(DEFAULT_POST_PROCESSES))
+    server = build_server(settings, log_config=_DEFAULT_LOG_CONFIG)
     print(f"JamSplitter en http://127.0.0.1:{settings.port}", flush=True)
     if settings.allow_lan:
         lan = _lan_address()
@@ -70,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_warmup:
         start_warm_up()  # hilo de fondo: no retrasa el arranque ni la cola
     try:
-        uvicorn.run(app, host=settings.host, port=settings.port, workers=1, log_level="warning")
+        server.run()
     except KeyboardInterrupt:
         pass
     return 0

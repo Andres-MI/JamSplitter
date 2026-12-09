@@ -130,14 +130,15 @@ Fase 8: distribución pública para todas las plataformas.
 > Objetivo: que el usuario pruebe la app con doble clic, sin instalar Python, Node ni nada.
 > Sin firma de código ni actualizaciones (eso es la fase 8).
 
-- [ ] **7.1** Backend + frontend compilado congelados con PyInstaller en una carpeta
+- [x] **7.1** Backend + frontend compilado congelados con PyInstaller en una carpeta
   autocontenida; al abrir el ejecutable arranca el servidor y abre el navegador. — *implementador*
-- [ ] **7.2** GitHub Actions que genera, a petición, dos descargas: **Windows x64 con CUDA**
+- [x] **7.2** GitHub Actions que genera, a petición, dos descargas: **Windows x64 con CUDA**
   y **macOS Intel** (runner Intel nativo de GitHub; si no está disponible, script para
   compilarlo en el propio Mac). Se publican como artefactos/release privada. — *implementador*
-- [ ] **7.3** Modelo: descarga en el primer arranque con progreso visible (opción: incluirlo
+  (Hecho para macOS Intel y Windows x64 CUDA: `.github/workflows/package.yml`.)
+- [x] **7.3** Modelo: descarga en el primer arranque con progreso visible (opción: incluirlo
   en el paquete). — *implementador*
-- [ ] **7.4** Instrucciones para abrir la app sin firmar (Gatekeeper en Mac, SmartScreen en
+- [x] **7.4** Instrucciones para abrir la app sin firmar (Gatekeeper en Mac, SmartScreen en
   Windows). — *ayudante*
 - [ ] **7.5** Usar el PC Windows (GPU) como servidor y practicar desde el Mac, móvil o tablet
   por la red local: instrucciones y comprobación. — *implementador*
@@ -289,3 +290,23 @@ Fase 8: distribución pública para todas las plataformas.
   biblioteca y la separa. FastAPI 0.165 + opentelemetry-api 1.46 fallaba (telemetría integrada): se desactiva con
   `telemetry={...}` si el constructor lo admite. Pistas con `FileResponse` (Range nativo en Starlette 1.x),
   `Cache-Control: private, max-age=300`. Errores siempre `{"detail": "mensaje en español"}`.
+
+### Paquete personal (fase 7: 7.1-7.4, solo macOS Intel y Windows x64 CUDA)
+
+- Punto de entrada `backend/launcher.py`: si ya hay una instancia en el puerto solo abre el navegador;
+  si el puerto lo usa otro programa, elige uno libre. Registro con rotación en `<datos>/logs/jamsplitter.log`.
+- El paquete **incluye** el checkpoint de `htdemucs_6s` (~55 MB, 7.3): al arrancar se copia a `models_dir()`
+  verificando el SHA-256 completo (`model.install_from`); funciona sin red. La descarga con progreso sigue
+  existiendo como respaldo si el paquete no lo trae.
+- `--smoke-test` (CI): servidor en puerto libre y datos temporales, sube un WAV sintético de 4 s, espera `done`,
+  comprueba 6 pistas, BPM, picos y un `Range` de FLAC, y pide `POST /api/shutdown`. Se ejecuta sobre el binario ya
+  empaquetado.
+- `POST /api/shutdown` (con la protección Host/Origin de siempre): solo acepta clientes 127.0.0.1/::1 (403 si no)
+  y responde 202 antes de parar uvicorn (`server.should_exit`). Botón discreto «Cerrar JamSplitter» al final de la
+  biblioteca, con confirmación. SIGTERM/SIGINT los gestiona uvicorn (cierre limpio desde el Dock o Ctrl+C).
+- PyInstaller solo en el workflow de empaquetado (no es dependencia del proyecto); `packaging/jamsplitter.spec`,
+  modo onedir. macOS: `.app` sin consola, firma ad hoc. Windows: carpeta con `JamSplitter.exe` con consola.
+- CI `package.yml` en `workflow_dispatch`, tags `v*` y la rama `paquete-personal`. macOS en runner Intel nativo
+  (`macos-15-intel`), nunca arm64 con Rosetta. En Windows el smoke test corre en CPU (el runner no tiene GPU):
+  valida el respaldo a CPU, no CUDA. Zips con compresión mínima (el contenido ya está comprimido).
+- Sin firma de código ni actualizaciones (fase 8): Gatekeeper y SmartScreen avisan, ver README.

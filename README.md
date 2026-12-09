@@ -59,6 +59,43 @@ npm test
 npm run build
 ```
 
+## Probar la app empaquetada
+
+Para probar JamSplitter sin instalar Python ni Node, descarga el paquete generado por GitHub Actions:
+
+1. En GitHub, abre la pestaña **Actions** del repositorio, elige la ejecución más reciente del
+   workflow **Paquete personal** (rama `paquete-personal` o una etiqueta `v*`; también se puede lanzar a
+   mano con *Run workflow*) y descarga el artefacto de tu equipo (se conservan 14 días):
+   - `JamSplitter-macos-intel` (Mac Intel): contiene `JamSplitter-macos-intel.zip`.
+   - `JamSplitter-windows-x64-cuda` (Windows con GPU NVIDIA): contiene `JamSplitter-windows-x64-cuda.zip`
+     (varios GB por incluir CUDA; sin GPU usa la CPU).
+2. Descomprime el artefacto descargado (GitHub lo entrega dentro de otro zip).
+
+**macOS (Intel)**: descomprime `JamSplitter-macos-intel.zip` y mueve `JamSplitter.app` a *Aplicaciones*.
+Como la app no está firmada por un desarrollador, la primera vez haz **clic derecho → Abrir → Abrir**; o bien,
+en la Terminal: `xattr -cr /Applications/JamSplitter.app`. La app no tiene ventana: arranca el servidor en
+segundo plano y abre el navegador. Para cerrarla usa el botón **Cerrar JamSplitter** (al final de la
+biblioteca) o *Salir* desde el Dock.
+
+**Windows**: descomprime `JamSplitter-windows-x64-cuda.zip` y ejecuta `JamSplitter.exe` de la carpeta
+descomprimida. SmartScreen avisará de que la app no es conocida: pulsa **Más información → Ejecutar de todas
+formas**. Se abre una ventana de consola con la dirección (`http://127.0.0.1:8765`) y se abre el navegador;
+no la cierres mientras uses JamSplitter (cerrarla cierra la app, igual que el botón **Cerrar JamSplitter**).
+
+Si JamSplitter ya está abierto, volver a ejecutarlo solo abre el navegador. El modelo de separación va
+incluido en el paquete: no hace falta conexión a internet.
+
+**Dónde se guardan los datos** (carpeta de usuario, `JAMSPLITTER_DATA_DIR` para cambiarla):
+
+| Sistema | Carpeta |
+|---|---|
+| macOS | `~/Library/Application Support/JamSplitter` |
+| Windows | `%LOCALAPPDATA%\JamSplitter` |
+
+Dentro: `biblioteca/` (canciones y pistas), `modelos/`, `settings.json` y `logs/jamsplitter.log` (el registro,
+útil si algo falla; rota solo al llegar a 1 MB). Para comprobar el paquete sin abrir el navegador:
+`JamSplitter --smoke-test` (es lo que ejecuta el CI).
+
 ## Más información
 
 - Plan y decisiones: [docs/PLAN.md](docs/PLAN.md).

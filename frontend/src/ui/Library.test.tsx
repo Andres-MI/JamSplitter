@@ -18,6 +18,7 @@ function routes(url: string, init?: RequestInit): unknown {
   const path = url.replace(/^\/api/, '')
   if (path === '/songs' && method === 'GET') return backend.songs
   if (path === '/jobs' && method === 'GET') return backend.jobs
+  if (path === '/shutdown' && method === 'POST') return { message: 'ok' }
   if (path === '/system') return { version: '0', device: backend.device, model_ready: true, queued_jobs: 0 }
   if (path === '/songs' && method === 'POST') {
     const song = makeSong({ id: 'new', title: 'subida', status: 'pending', duration_seconds: null })
@@ -221,4 +222,20 @@ test('muestra el aviso "Sin conexión con la app" cuando falla el servidor', asy
   })
   expect(await screen.findByText('Sin conexión con la app', {}, { timeout: 3000 })).toBeInTheDocument()
   expect(screen.getByText('Mi canción')).toBeInTheDocument()
+})
+
+test('cierra la app tras confirmar y avisa de que se puede cerrar la pestaña', async () => {
+  vi.stubGlobal('confirm', vi.fn(() => true))
+  render(<Library />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Cerrar JamSplitter' }))
+  expect(await screen.findByText(/Puedes cerrar esta pestaña/)).toBeInTheDocument()
+  expect(callsTo(fetchMock, 'POST', /\/shutdown$/)).toHaveLength(1)
+})
+
+test('no cierra la app si se cancela la confirmación', async () => {
+  vi.stubGlobal('confirm', vi.fn(() => false))
+  render(<Library />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Cerrar JamSplitter' }))
+  expect(callsTo(fetchMock, 'POST', /\/shutdown$/)).toHaveLength(0)
+  expect(screen.queryByText(/Puedes cerrar esta pestaña/)).toBeNull()
 })

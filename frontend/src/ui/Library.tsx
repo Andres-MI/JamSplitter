@@ -14,6 +14,7 @@ export function Library() {
   const [dragging, setDragging] = useState(false)
   const [uploading, setUploading] = useState(0)
   const [notice, setNotice] = useState<string | null>(null)
+  const [closed, setClosed] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   const fail = (key: string, params: Record<string, string>) => setNotice(t(key, params))
@@ -70,6 +71,17 @@ export function Library() {
       lib.upsert(next, job)
     })
 
+  const onQuit = async () => {
+    if (!window.confirm(t('library.quitConfirm'))) return
+    setNotice(null)
+    try {
+      await api.shutdown()
+      setClosed(true)
+    } catch (e) {
+      fail('library.quitError', { message: msg(e) })
+    }
+  }
+
   const songs = sortSongs(lib.songs)
   const device = lib.system?.device
   const deviceLabel = !device
@@ -79,6 +91,17 @@ export function Library() {
       : device === 'cuda' || device === 'mps'
         ? t('system.gpu')
         : t('system.unknown')
+
+  if (closed) {
+    return (
+      <section className="library" aria-labelledby="library-title">
+        <h1 id="library-title">{t('library.title')}</h1>
+        <p className="notice" role="status">
+          {t('library.quitDone')}
+        </p>
+      </section>
+    )
+  }
 
   return (
     <section className="library" aria-labelledby="library-title">
@@ -160,6 +183,12 @@ export function Library() {
           />
         ))}
       </ul>
+
+      <footer className="library-footer">
+        <button type="button" className="btn quiet" onClick={() => void onQuit()}>
+          {t('library.quit')}
+        </button>
+      </footer>
     </section>
   )
 }

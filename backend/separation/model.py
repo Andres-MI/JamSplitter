@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import shutil
 import time
 import urllib.error
 import urllib.request
@@ -124,6 +125,26 @@ def ensure_model(progress_cb: ProgressCb | None = None) -> Path:
         "solo la primera vez). Comprueba tu conexión y vuelve a intentarlo. "
         f"Detalle: {last_error}"
     )
+
+
+def install_from(source: Path) -> Path:
+    """Copia un checkpoint ya disponible (p. ej. el incluido en el paquete) a ``models_dir()``.
+
+    No hace nada si el modelo ya está en su sitio. La copia se verifica con el SHA-256 completo
+    antes de renombrarla, así que nunca queda un archivo a medias o dañado."""
+    final = checkpoint_path()
+    if final.is_file():
+        return final
+    final.parent.mkdir(parents=True, exist_ok=True)
+    tmp = final.with_name(final.name + ".copy")
+    try:
+        shutil.copyfile(source, tmp)
+        _verify(tmp)
+        tmp.replace(final)
+    finally:
+        tmp.unlink(missing_ok=True)
+    logger.info("Modelo instalado desde el paquete en %s", final)
+    return final
 
 
 def load_model():

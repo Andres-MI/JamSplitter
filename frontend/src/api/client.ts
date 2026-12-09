@@ -54,4 +54,5 @@ export const api = {
   getJob: (id: string) => request<Job>(`/jobs/${encodeURIComponent(id)}`),
   cancelJob: (id: string) => request<Job>(`/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   getSystem: () => request<SystemInfo>('/system'),
+  shutdown: () => request<{ message: string }>('/shutdown', { method: 'POST' }),
 }

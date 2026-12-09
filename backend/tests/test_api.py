@@ -543,3 +543,37 @@ def test_engine_separate_song_states(data_dir, fake_separation):
     assert result.meta["status"] == "ready" and result.id == song.id
     assert set(seen_status[:-1]) == {"processing"} and events[-1] == "done"
     assert (lib.root / song.id / "peaks.json").is_file()
+
+
+def test_shutdown_calls_callback_only_from_loopback(data_dir, fake_separation):
+    stopped = []
+    app = create_app(config.Settings(), on_shutdown=lambda: stopped.append(1))
+    try:
+        local = TestClient(app, base_url=LOCAL, client=("127.0.0.1", 5000))
+        assert local.post("/api/shutdown").status_code == 202
+        assert stopped == [1]
+        v6 = TestClient(app, base_url=LOCAL, client=("::1", 5000))
+        assert v6.post("/api/shutdown").status_code == 202
+        stopped.clear()
+        remote = TestClient(app, base_url=LOCAL, client=("192.168.1.20", 5000))
+        assert remote.post("/api/shutdown").status_code == 403
+        assert stopped == []
+    finally:
+        app.state.jobs.shutdown()
+
+
+def test_shutdown_respects_origin_and_needs_a_callback(data_dir, fake_separation):
+    app = create_app(config.Settings(), on_shutdown=lambda: None)
+    plain = create_app(config.Settings())
+    try:
+        local = TestClient(app, base_url=LOCAL, client=("127.0.0.1", 5000))
+        assert (
+            local.post("/api/shutdown", headers={"Origin": "http://evil.example"}).status_code
+            == 403
+        )
+        assert local.get("/api/shutdown").status_code in (404, 405)
+        no_cb = TestClient(plain, base_url=LOCAL, client=("127.0.0.1", 5000))
+        assert no_cb.post("/api/shutdown").status_code == 409
+    finally:
+        app.state.jobs.shutdown()
+        plain.state.jobs.shutdown()

@@ -1,0 +1,143 @@
+name: Paquete personal
+
+# Genera, a petición, la app para probar sin instalar Python ni Node:
+#   - macOS Intel: JamSplitter.app dentro de un .zip
+#   - Windows x64 con CUDA: carpeta con JamSplitter.exe dentro de un .zip
+# Se descargan desde la pestaña Actions -> ejecución -> Artifacts.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [paquete-personal]
+    tags: ["v*"]
+
+jobs:
+  macos-intel:
+    name: macOS Intel
+    # Runner Intel nativo (x86_64). Nunca arm64 con Rosetta.
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Comprobar arquitectura
+        run: |
+          uname -m
+          python -c "import platform; print(platform.machine())"
+          test "$(uname -m)" = "x86_64"
+
+      - name: Compilar el frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Instalar dependencias fijadas
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/locks/macos-x86_64.txt
+          pip install -e . --no-deps
+          pip install pyinstaller
+
+      - name: Descargar el modelo (se incluye en el paquete)
+        run: python -m backend.separation --download-model
+
+      - name: Empaquetar con PyInstaller
+        run: pyinstaller packaging/jamsplitter.spec --noconfirm --distpath dist --workpath build
+
+      - name: Firma ad hoc
+        run: |
+          codesign --force --deep -s - dist/JamSplitter.app
+          codesign --verify --deep --verbose=2 dist/JamSplitter.app
+
+      - name: Prueba de humo sobre el ejecutable empaquetado
+        run: dist/JamSplitter.app/Contents/MacOS/JamSplitter --smoke-test
+
+      - name: Crear el zip
+        run: |
+          cd dist
+          ditto -c -k --keepParent JamSplitter.app ../JamSplitter-macos-intel.zip
+          cd ..
+          du -sh dist/JamSplitter.app
+          ls -lh JamSplitter-macos-intel.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JamSplitter-macos-intel
+          path: JamSplitter-macos-intel.zip
+          retention-days: 14
+          compression-level: 0
+
+  windows-cuda:
+    name: Windows x64 (CUDA)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Compilar el frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      # Ruedas de PyTorch con CUDA 12.8 (índice cu128) + el resto desde PyPI.
+      - name: Instalar dependencias fijadas
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/locks/windows-x86_64-cuda.txt \
+            --index-url https://download.pytorch.org/whl/cu128 \
+            --extra-index-url https://pypi.org/simple
+          pip install -e . --no-deps
+          pip install pyinstaller
+
+      - name: Descargar el modelo (se incluye en el paquete)
+        run: python -m backend.separation --download-model
+
+      - name: Empaquetar con PyInstaller
+        run: pyinstaller packaging/jamsplitter.spec --noconfirm --distpath dist --workpath build
+
+      - name: Tamaño de la carpeta
+        run: du -sh dist/JamSplitter
+
+      # El runner no tiene GPU: la prueba corre en CPU, lo que valida el respaldo a CPU.
+      - name: Prueba de humo sobre el ejecutable empaquetado
+        run: dist/JamSplitter/JamSplitter.exe --smoke-test
+
+      # Compresión rápida: el tamaño es de varios GB (CUDA) y la máxima compresión tardaría mucho.
+      - name: Crear el zip
+        run: |
+          cd dist
+          7z a -tzip -mx=1 ../JamSplitter-windows-x64-cuda.zip JamSplitter > /dev/null
+          cd ..
+          ls -lh JamSplitter-windows-x64-cuda.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JamSplitter-windows-x64-cuda
+          path: JamSplitter-windows-x64-cuda.zip
+          retention-days: 14
+          compression-level: 0

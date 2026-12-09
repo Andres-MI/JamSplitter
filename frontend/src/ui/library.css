@@ -173,3 +173,21 @@ a.song-title:hover {
     max-width: 380px;
   }
 }
+
+.library-footer {
+  margin-top: 32px;
+  display: flex;
+  justify-content: center;
+}
+
+.btn.quiet {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.btn.quiet:hover {
+  color: var(--text);
+  border-color: var(--border);
+}

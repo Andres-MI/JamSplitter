@@ -103,3 +103,26 @@ def test_load_rejects_corrupt_file(data_dir):
     model.checkpoint_path().write_bytes(b"basura")
     with pytest.raises(model.ModelNotAvailableError, match="dañado"):
         model.load_model()
+
+
+def test_install_from_copies_and_verifies(data_dir, monkeypatch, tmp_path):
+    payload = b"pesos de prueba" * 100
+    sha = hashlib.sha256(payload).hexdigest()
+    monkeypatch.setattr(model, "MODEL_SHA256", sha)
+    monkeypatch.setattr(model, "MODEL_CHECKSUM_PREFIX", sha[:8])
+    source = tmp_path / "paquete.th"
+    source.write_bytes(payload)
+    final = model.install_from(source)
+    assert final == model.checkpoint_path() and final.read_bytes() == payload
+    assert not list(final.parent.glob("*.copy"))
+    source.unlink()
+    assert model.install_from(source) == final  # ya instalado: no toca el origen
+
+
+def test_install_from_rejects_corrupt_source(data_dir, tmp_path):
+    source = tmp_path / "malo.th"
+    source.write_bytes(b"corrupto")
+    with pytest.raises(model.ModelNotAvailableError):
+        model.install_from(source)
+    assert not model.is_model_ready()
+    assert not list(model.checkpoint_path().parent.glob("*"))

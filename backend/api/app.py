@@ -7,12 +7,13 @@ import inspect
 import json
 import logging
 import re
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from email.utils import parsedate_to_datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, FastAPI, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
@@ -30,6 +31,7 @@ logger = logging.getLogger(__name__)
 
 AUDIO_EXTENSIONS = (".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".opus", ".aiff")
 DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+LOOPBACK_CLIENTS = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1"})
 MAX_MIXER_STATE_BYTES = 256 * 1024
 REPO_FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
@@ -125,11 +127,14 @@ def create_app(
     post_processes: list[PostProcess] | None = None,
     frontend_dist: str | Path | None = None,
     max_upload_bytes: int | None = None,
+    on_shutdown: Callable[[], None] | None = None,
 ) -> FastAPI:
     """Crea la app. ``runner`` y ``post_processes`` se inyectan en tests o para el análisis.
 
     ``max_upload_bytes``: tamaño máximo de una petición (por defecto 500 MB, o el valor de
-    ``JAMSPLITTER_MAX_UPLOAD_MB``)."""
+    ``JAMSPLITTER_MAX_UPLOAD_MB``).
+    ``on_shutdown``: lo que para el servidor al llamar a ``POST /api/shutdown`` (sin él, ese
+    endpoint responde 409)."""
     settings = settings or config.load_settings()
     library = Library(config.library_dir(settings))
     jobs = JobManager(library, runner=runner, post_processes=post_processes or [])
@@ -401,6 +406,17 @@ def create_app(
         return settings_json(
             {"message": "Los cambios se aplicarán al reiniciar la app."} if changed else None
         )
+
+    @api.post("/shutdown", status_code=202)
+    def shutdown(request: Request, background: BackgroundTasks):
+        """Cierra la app. Solo desde el propio equipo, aunque el servidor escuche en la red."""
+        client = request.client.host if request.client else ""
+        if client not in LOOPBACK_CLIENTS:
+            raise HTTPException(403, "Solo se puede cerrar la app desde este equipo.")
+        if on_shutdown is None:
+            raise HTTPException(409, "Esta instancia no se puede cerrar desde la interfaz.")
+        background.add_task(on_shutdown)  # tras enviar la respuesta
+        return {"message": "Cerrando JamSplitter."}
 
     @api.api_route("/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def api_not_found(rest: str):
