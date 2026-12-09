@@ -110,6 +110,14 @@ def setup_logging() -> Path:
     return path
 
 
+def _close_logging() -> None:
+    root = logging.getLogger()
+    for handler in list(root.handlers):
+        with contextlib.suppress(Exception):
+            handler.close()
+        root.removeHandler(handler)
+
+
 # ------------------------------------------------------------------------------ red
 
 
@@ -314,7 +322,9 @@ def _smoke_checks(base: str) -> None:
 def smoke_test() -> int:
     """Arranca el servidor en un puerto libre con datos temporales y recorre el camino completo."""
     print("JamSplitter: prueba de humo", flush=True)
-    with tempfile.TemporaryDirectory(prefix="jamsplitter-smoke-") as tmp:
+    with tempfile.TemporaryDirectory(
+        prefix="jamsplitter-smoke-", ignore_cleanup_errors=True
+    ) as tmp:
         os.environ[config.DATA_DIR_ENV] = tmp
         setup_logging()
         try:
@@ -340,6 +350,8 @@ def smoke_test() -> int:
             logger.exception("Prueba de humo fallida")
             print(f"FALLO en la prueba de humo: {type(exc).__name__}: {exc}", flush=True)
             return 1
+        finally:
+            _close_logging()  # Windows no deja borrar un log abierto
     print("Prueba de humo correcta.", flush=True)
     return 0
 
