@@ -91,6 +91,9 @@ test('volumen llama al motor', async () => {
   const slider = await screen.findByLabelText('Volumen de Batería')
   fireEvent.change(slider, { target: { value: '0.4' } })
   expect(engine.setVolume).toHaveBeenCalledWith('drums', 0.4)
+  // Solo cambia el porcentaje visible de esa pista.
+  expect(slider.closest('li')).toHaveTextContent('40 %')
+  expect(screen.getByLabelText('Volumen de Bajo').closest('li')).toHaveTextContent('100 %')
 })
 
 test('play/pausa con el botón y con la barra espaciadora', async () => {

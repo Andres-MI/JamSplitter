@@ -18,6 +18,7 @@ export function TrackRow({ name, mix, audible, peaks, onMute, onSolo, onVolume, 
   const { t } = useTranslation()
   const label = t(`tracks.${name}`, { defaultValue: name })
   const color = trackColor(name)
+  const volumeText = `${Math.round(mix.volume * 100)} %`
   return (
     <li className={`track${audible ? '' : ' silent'}`} style={{ '--track-color': color } as React.CSSProperties} data-track={name}>
       <div className="track-controls">
@@ -40,16 +41,25 @@ export function TrackRow({ name, mix, audible, peaks, onMute, onSolo, onVolume, 
         >
           S
         </button>
-        <input
-          type="range"
-          className="volume"
-          min={0}
-          max={1}
-          step={0.01}
-          value={mix.volume}
-          aria-label={t('mixer.volume', { track: label })}
-          onChange={(e) => onVolume(Number(e.target.value))}
-        />
+        <div className="volume-row">
+          <span className="volume-label" aria-hidden="true">
+            {t('mixer.volumeShort')}
+          </span>
+          <input
+            type="range"
+            className="volume"
+            min={0}
+            max={1}
+            step={0.01}
+            value={mix.volume}
+            aria-label={t('mixer.volume', { track: label })}
+            aria-valuetext={volumeText}
+            onChange={(e) => onVolume(Number(e.target.value))}
+          />
+          <span className="volume-value" aria-hidden="true">
+            {volumeText}
+          </span>
+        </div>
       </div>
       <Waveform
         peaks={peaks}

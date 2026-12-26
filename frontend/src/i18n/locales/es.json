@@ -73,6 +73,7 @@
     "mute": "Silenciar {{track}}",
     "solo": "Solo {{track}}",
     "volume": "Volumen de {{track}}",
+    "volumeShort": "Volumen",
     "waveform": "Forma de onda de {{track}}; pulsa para saltar",
     "tracks": "Pistas",
     "audioError": "No se pudo reproducir el audio: {{message}}",

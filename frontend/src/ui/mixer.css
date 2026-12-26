@@ -84,9 +84,23 @@
   color: var(--track-color);
 }
 
-.volume {
+.volume-row {
   grid-column: 1 / -1;
-  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.875rem;
+}
+
+.volume-value {
+  min-width: 3.25em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.volume {
+  flex: 1;
+  min-width: 0;
   height: 40px;
   accent-color: var(--track-color);
 }
